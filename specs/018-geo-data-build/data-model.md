@@ -113,7 +113,7 @@ type FootprintPolygon struct {
 
 // SelectScenes picks, by ascending cloud cover, the one scene whose
 // outline covers area, or the complementary pair whose outlines together
-// do, or nil when no one or two scenes cover it (FR-010). Coverage is
+// do, or nil when no one or two scenes, nor a mosaic of up to 25, cover it (FR-010). Coverage is
 // judged on the outline (a grid of points over the area, point-in-polygon
 // on each), never on the bounding box alone; a scene with no outline is
 // judged by its box. The pair comes least cloudy first, and where the two

@@ -222,6 +222,13 @@ comportamento muda.
 - [X] T060 Cópia desnecessária do canvas: o `*image.RGBA` decodificado é usado direto quando ancorado na origem, copiado só nos outros casos
 - [X] T061 Arquivo de destino existente sobrescrito em silêncio: existência dos destinos checada no `Build` antes de qualquer download e recusada sem `--force` (FR-009)
 - [X] T062 Resumo de `--only elevation` sem linha de estilo (só há estilo quando houve mapa base)
+
+Correções do teste ao vivo (T052), depois do merge:
+
+- [X] T063 Elevação curta na borda: o `gdalwarp` arredonda o número de células de `-te`/`-tr`; `elevationExtent` em `internal/infra/outbound/gdal/processor.go` cresce as bordas leste e sul até a célula inteira seguinte, e os tiles do DEM são procurados por essa extensão (teste com a área real do build ao vivo)
+- [X] T064 Área do `fly` padrão: `domain.BuildArea` soma à caixa com margem a área de interesse do plano de câmera com os padrões do `fly`; o `GeoDataService.Build` gera esse plano (o trajeto é lido uma vez e servido à limpeza e ao plano) e pede os vetores só para a área da margem
+- [X] T065 Teto de área de 25.000 para 100.000 km² (`maxBuildAreaSquareKilometers`), mensagem de recusa e docs
+- [X] T066 Mosaico de até 25 cenas: `SelectScenes` tenta uma, depois o par, depois um mosaico guloso (a cena que mais cobre do que falta, a menos nublada no empate), devolvido da menos para a mais nublada; a busca do Earth Search pede até 500 cenas
 - [X] T063 Pirâmide de tiles amostra com `math.Floor` (nível igual ou mais fino, nunca mais grosso)
 
 ---

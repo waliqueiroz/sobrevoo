@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -60,7 +61,9 @@ type GeoDataService interface {
 	ElevationAt(latitude, longitude float64) (domain.ElevationReading, error)
 
 	// Build makes the base map and/or elevation covering the track read from
-	// reader, from open data, and registers what it made — the one operation
+	// reader — the track grown by the margin, and everything a flight with
+	// the default settings of "fly" sees — from open data, and registers
+	// what it made — the one operation
 	// that downloads anything, and only because the user explicitly asked
 	// for it. The external raster tool is probed before anything is
 	// downloaded; the elevation is built and registered first, so when the
@@ -86,6 +89,13 @@ type geoDataService struct {
 	baseMapComposer domain.BaseMapComposer
 	workspace       domain.Workspace
 	dataDirectory   string
+
+	// what a build reads to cover the area "fly" sees with its defaults:
+	// the camera planner, the default plan parameters of "fly" and the
+	// slice tuning that turns a plan into the area it needs
+	cameraPlanService CameraPlanService
+	defaultPlan       domain.PlanParameters
+	sliceTuning       domain.SliceTuning
 }
 
 // NewGeoDataService creates a GeoDataService backed by the given ports and
@@ -94,7 +104,9 @@ type geoDataService struct {
 // ports and the data directory serve Build: where scenes and map features
 // come from, the external raster tool, the base map composer, a temporary
 // workspace for intermediate images, and the directory built files are
-// written to.
+// written to. The camera plan service, with the default plan parameters of
+// "fly" and the slice tuning, says what a flight with those defaults sees,
+// so the build covers it too.
 func NewGeoDataService(
 	repository domain.GeoDataRepository,
 	inspector domain.GeoDataInspector,
@@ -107,6 +119,9 @@ func NewGeoDataService(
 	baseMapComposer domain.BaseMapComposer,
 	workspace domain.Workspace,
 	dataDirectory string,
+	cameraPlanService CameraPlanService,
+	defaultPlan domain.PlanParameters,
+	sliceTuning domain.SliceTuning,
 ) GeoDataService {
 	return &geoDataService{
 		repository:   repository,
@@ -122,6 +137,10 @@ func NewGeoDataService(
 		baseMapComposer: baseMapComposer,
 		workspace:       workspace,
 		dataDirectory:   dataDirectory,
+
+		cameraPlanService: cameraPlanService,
+		defaultPlan:       defaultPlan,
+		sliceTuning:       sliceTuning,
 	}
 }
 
@@ -311,14 +330,35 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	}
 	report(domain.BuildStageChecking, tool.String())
 
-	// The area is the cleaned track's bounding box, grown by the margin:
-	// cleaned, not simplified, for the same reason coverage checks use the
-	// cleaned route — the data must cover where the track really goes.
-	cleaned, err := s.trackService.Clean(reader)
+	// The track is read twice — once cleaned, once planned — so it is read
+	// into memory once.
+	track, err := io.ReadAll(reader)
 	if err != nil {
 		return fail(err)
 	}
-	area, err := cleaned.Route.BoundingBox().Expanded(request.MarginMeters)
+
+	// The detail area is the cleaned track's bounding box, grown by the
+	// margin: cleaned, not simplified, for the same reason coverage checks
+	// use the cleaned route — the data must cover where the track really
+	// goes. It is where the map features are drawn.
+	cleaned, err := s.trackService.Clean(bytes.NewReader(track))
+	if err != nil {
+		return fail(err)
+	}
+	detail, err := cleaned.Route.BoundingBox().Expanded(request.MarginMeters)
+	if err != nil {
+		return fail(err)
+	}
+
+	// The area built is the detail area together with everything a flight
+	// with the default settings of "fly" sees — the opening and closing
+	// frames show the whole track from afar — so that flight needs no
+	// second build.
+	plan, err := s.cameraPlanService.Generate(bytes.NewReader(track), s.defaultPlan, nil)
+	if err != nil {
+		return fail(err)
+	}
+	area, err := domain.BuildArea(detail, plan.AreaOfInterest(s.sliceTuning))
 	if err != nil {
 		return fail(err)
 	}
@@ -399,7 +439,10 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	var features []domain.VectorFeature
 	if request.Style != domain.BuildStyleSatellite {
 		report(domain.BuildStageDownloadingMapFeatures, "")
-		features, err = s.vectorSource.Features(ctx, area)
+		// Only around the track: from as far as the camera is when it sees
+		// the rest of the area, the roads would not show, and asking for
+		// all of them could be more than the map service answers.
+		features, err = s.vectorSource.Features(ctx, detail)
 		if err != nil {
 			return fail(err)
 		}

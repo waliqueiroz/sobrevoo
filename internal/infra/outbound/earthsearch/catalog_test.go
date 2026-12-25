@@ -138,7 +138,7 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		assert.Equal(t, []any{
 			map[string]any{"field": "properties.eo:cloud_cover", "direction": "asc"},
 		}, request["sortby"])
-		assert.Equal(t, 50.0, request["limit"])
+		assert.Equal(t, 500.0, request["limit"])
 	})
 
 	t.Run("should read the footprint outline of a Polygon geometry", func(t *testing.T) {

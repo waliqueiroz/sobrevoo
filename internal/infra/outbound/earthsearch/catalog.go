@@ -24,9 +24,12 @@ const defaultEndpoint = "https://earth-search.aws.element84.com/v1/search"
 const collection = "sentinel-2-l2a"
 
 // searchLimit is how many scenes one search asks for, least cloudy first:
-// far more than the one or two a build uses, so the choice among them is
-// the domain's (SelectScenes), not the catalog's page size.
-const searchLimit = 50
+// far more than the few a build uses, so the choice among them is the
+// domain's (SelectScenes), not the catalog's page size. A large area is a
+// mosaic of a dozen or more Sentinel-2 tiles, each taken every few days
+// for the twelve months searched, and every one of those tiles has to be
+// in the answer for the mosaic to cover the area.
+const searchLimit = 500
 
 // Catalog finds Sentinel-2 scenes in Earth Search. The zero value is not
 // usable; build one with NewCatalog.

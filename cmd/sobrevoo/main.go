@@ -67,7 +67,8 @@ func run() int {
 	rasterProcessor := gdal.NewProcessor(cfg.CacheDirectory)
 	baseMapComposer := basemapcomposer.New()
 	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader,
-		sceneCatalog, vectorSource, rasterProcessor, baseMapComposer, workspace, cfg.DataDirectory)
+		sceneCatalog, vectorSource, rasterProcessor, baseMapComposer, workspace, cfg.DataDirectory,
+		cameraPlanService, domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel), domainSliceTuning(cfg.SliceTuning))
 
 	baseMapReader := basemapreader.NewMBTiles()
 	geoSliceExporter := zipfile.NewGeoSliceExporter()

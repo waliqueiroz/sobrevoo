@@ -209,15 +209,37 @@ func (r GeoDataBuildRequest) ElevationName() string {
 }
 
 // maxBuildAreaSquareKilometers is the largest area one build makes data
-// for. It is far past any real track — a 300 km ride with the default
-// margin is some 3,700 square kilometers of bounding box, a 1,000 km
-// straight corridor some 12,000 — and past what the sources can serve
-// anyway: a Sentinel-2 tile is about 110 by 110 km, so even the two-scene
-// mosaic the selection allows cannot cover much more, and the elevation
-// alone at this size is on the order of a hundred megabytes before
-// compression. What it refuses is the absurd: a margin or a track that
-// would download and tile a small country.
-const maxBuildAreaSquareKilometers = 25000
+// for. The area is not only the track grown by the margin but also
+// everything the camera of "fly" sees with its default settings
+// (BuildArea), and the opening and closing frames show the whole track
+// from far enough to frame it: the area grows with the track, to some
+// 30,000 square kilometers for a ride whose bounding box is 18 km across.
+// The limit keeps the runs and rides the tool is for — stories of a run
+// or a bike ride — inside it, and refuses what would download and tile a
+// small country.
+const maxBuildAreaSquareKilometers = 100000
+
+// BuildArea is the area a build makes data for: margin — the track grown
+// by the margin — together with view, the area a flight planned with the
+// default camera sees (CameraPlan.AreaOfInterest), so "fly" with its
+// defaults finds every tile and elevation it needs in what one build made.
+// An empty view, from a plan with no frames, leaves margin as it is. A view
+// crossing the antimeridian is refused with ErrInvalidBuildRequest, the
+// same as a margin that would cross it.
+func BuildArea(margin, view BoundingBox) (BoundingBox, error) {
+	if view == (BoundingBox{}) {
+		return margin, nil
+	}
+	if view.CrossesAntimeridian || margin.CrossesAntimeridian {
+		return BoundingBox{}, fmt.Errorf("%w: the area the flight sees crosses the antimeridian, which geodata build does not support", ErrInvalidBuildRequest)
+	}
+	return BoundingBox{
+		MinLatitude:  math.Min(margin.MinLatitude, view.MinLatitude),
+		MaxLatitude:  math.Max(margin.MaxLatitude, view.MaxLatitude),
+		MinLongitude: math.Min(margin.MinLongitude, view.MinLongitude),
+		MaxLongitude: math.Max(margin.MaxLongitude, view.MaxLongitude),
+	}, nil
+}
 
 // EnsureAreaWithinLimit refuses an area larger than a build makes data
 // for, with ErrInvalidBuildRequest, before anything is downloaded.
@@ -226,7 +248,7 @@ func (r GeoDataBuildRequest) EnsureAreaWithinLimit(area BoundingBox) error {
 	if width*height <= maxBuildAreaSquareKilometers {
 		return nil
 	}
-	return fmt.Errorf("%w: the area to build is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; use a smaller --margin or split the track",
+	return fmt.Errorf("%w: the area to build, the track with its margin and what the flight sees, is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; split the track",
 		ErrInvalidBuildRequest, width*height, width, height, maxBuildAreaSquareKilometers)
 }
 
@@ -376,11 +398,21 @@ type FootprintPolygon struct {
 	Holes [][]Coordinate
 }
 
+// maxMosaicScenes is the most scenes one build mosaics. A Sentinel-2
+// scene is about 110 by 110 km, so the largest area a build makes
+// (maxBuildAreaSquareKilometers, some 316 km on a side) takes three or
+// four of them on each side, more where the footprints are only strips.
+const maxMosaicScenes = 25
+
 // SelectScenes chooses the scenes to build the imagery of area from: the
 // least cloudy one whose footprint covers the whole area; failing that, two
 // complementary ones whose footprints together cover it, preferring the
-// least cloudy scenes; failing that, nil — the caller reports
-// ErrNoSceneFound. The given slice is left as it was.
+// least cloudy scenes; failing that, a mosaic of up to maxMosaicScenes,
+// chosen greedily — each step takes the scene that covers the most of what
+// is still uncovered, the less cloudy one on a tie — and returned least
+// cloudy first, so it paints over the others where they overlap; failing
+// that, nil — the caller reports ErrNoSceneFound. The given slice is left
+// as it was.
 //
 // Coverage is judged on the outline of each scene, not on its bounding
 // box: the box only pre-filters, and a scene whose box contains the area
@@ -433,7 +465,60 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 			}
 		}
 	}
-	return nil
+	return mosaicScenes(ordered, gridOf)
+}
+
+// mosaicScenes is the greedy mosaic of SelectScenes: ordered is least
+// cloudy first, and gridOf says which points of the coverage grid each
+// scene holds. It is nil when maxMosaicScenes scenes still leave a point
+// uncovered.
+func mosaicScenes(ordered []SatelliteScene, gridOf func(int) []bool) []SatelliteScene {
+	if len(ordered) == 0 {
+		return nil
+	}
+	covered := make([]bool, len(gridOf(0)))
+	uncovered := len(covered)
+	var chosen []int
+	used := make([]bool, len(ordered))
+	for len(chosen) < maxMosaicScenes && uncovered > 0 {
+		best, bestGain := -1, 0
+		for i := range ordered {
+			if used[i] {
+				continue
+			}
+			gain := 0
+			for point, holds := range gridOf(i) {
+				if holds && !covered[point] {
+					gain++
+				}
+			}
+			// ordered is least cloudy first, so only a strictly larger gain
+			// takes the place of the scene already found
+			if gain > bestGain {
+				best, bestGain = i, gain
+			}
+		}
+		if best < 0 {
+			return nil
+		}
+		used[best] = true
+		chosen = append(chosen, best)
+		for point, holds := range gridOf(best) {
+			if holds && !covered[point] {
+				covered[point] = true
+				uncovered--
+			}
+		}
+	}
+	if uncovered > 0 {
+		return nil
+	}
+	sort.Ints(chosen)
+	mosaic := make([]SatelliteScene, len(chosen))
+	for i, index := range chosen {
+		mosaic[i] = ordered[index]
+	}
+	return mosaic
 }
 
 // coverageGridIntervals is how many steps the coverage grid of an area is

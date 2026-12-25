@@ -52,8 +52,9 @@
   Entre as cenas recentes (últimos 12 meses) abaixo de um teto de nuvem
   (padrão 20%, ajustável), vence a de menor nuvem cujo footprint cobre a
   área inteira; se nenhuma cobre sozinha, até duas cenas complementares
-  são combinadas; se nem assim cobre, o `build` recusa sem registrar mapa
-  base. Cena com mais de 10% de nuvem, e área com poucas vias mapeadas no
+  são combinadas, e se nem assim, até 25 cenas em mosaico (correção
+  posterior, 2026-12-25); se nem o mosaico cobre, o `build` recusa sem
+  registrar mapa base. Cena com mais de 10% de nuvem, e área com poucas vias mapeadas no
   OpenStreetMap, geram avisos no resumo — nunca recusas silenciosas nem
   sucesso sem aviso.
 - Q: Quais estilos de mapa base existem? → A: Três: `hybrid` (padrão —
@@ -80,7 +81,8 @@
   ser exata e a recusa FR-009 disparar; (2) a cobertura de cena é julgada
   pela geometria real do footprint, com a caixa só como pré-filtro
   (FR-010); (3) no mosaico, a cena menos nublada pinta por cima;
-  (4) área acima de 25.000 km² é recusada antes de baixar (FR-017) e o
+  (4) área acima de 25.000 km² (depois 100.000 km², ver abaixo) é
+  recusada antes de baixar (FR-017) e o
   zoom máximo dos tiles segue a resolução do canvas (FR-013); (5) o
   catálogo de cenas ganha a mesma nova tentativa do Overpass em 429/5xx;
   (6) água como relação entra pelos anéis externos (ilhas não recortadas,
@@ -256,7 +258,7 @@ o aviso no resumo, com o comando terminando em sucesso.
 ### Casos Extremos
 
 - O que acontece se nenhuma cena abaixo do teto de nuvem cobre a área,
-  nem com duas cenas complementares? O `build` recusa o mapa base com um
+  nem com o mosaico de até 25 cenas? O `build` recusa o mapa base com um
   erro próprio que sugere aumentar `--max-cloud`; a elevação, construída
   antes, fica registrada (História 1, cenário 7). Nos estilos `map` e
   `--only elevation`, cena nenhuma é procurada, então esse erro não
@@ -266,7 +268,7 @@ o aviso no resumo, com o comando terminando em sucesso.
   serviço; o que já foi registrado fica, e rodar de novo reaproveita o
   cache do que já desceu.
 - O que acontece com um trajeto muito longo, cuja área com margem é
-  enorme? Até 25.000 km² (FR-017), a imagem do mapa é construída com um
+  enorme? Até 100.000 km² (FR-017), a imagem do mapa é construída com um
   teto de tamanho (a resolução cai para caber, e o zoom máximo dos tiles
   cai junto — FR-013), em vez de crescer sem limite ou estourar a
   memória; a área coberta continua sendo a pedida. Acima disso, o pedido
@@ -323,7 +325,10 @@ o aviso no resumo, com o comando terminando em sucesso.
   nenhum outro comando pode passar a depender dele.
 - **FR-005**: A área construída DEVE ser a caixa envolvente do trajeto
   limpo expandida por uma margem em quilômetros (padrão 6, ajustável por
-  `--margin`). Trajeto que cruza o antimeridiano, ou área que a margem
+  `--margin`), somada à área que o `fly` com os seus padrões enxerga (a
+  área de interesse do plano de câmera padrão), para que um único `build`
+  baste ao `fly` padrão. Os vetores do OpenStreetMap são pedidos e
+  desenhados só na área da margem, onde a câmera chega perto. Trajeto que cruza o antimeridiano, ou área que a margem
   empurra para além dos polos, DEVE ser recusado como pedido inválido,
   antes de qualquer download.
 - **FR-006**: O estilo do mapa base DEVE ser escolhível entre `hybrid`
@@ -354,13 +359,14 @@ o aviso no resumo, com o comando terminando em sucesso.
 - **FR-010**: A cena de satélite DEVE ser a de menor nuvem, entre as dos
   últimos 12 meses abaixo do teto pedido (`--max-cloud`, padrão 20%),
   cujo footprint cobre a área inteira; se nenhuma cobre sozinha, até duas
-  cenas complementares DEVEM ser combinadas; se nem assim a área é
-  coberta, o mapa base é recusado com erro próprio que sugere aumentar o
+  cenas complementares DEVEM ser combinadas, e se nem assim, um mosaico de
+  até 25 cenas, escolhidas uma a uma pela que mais cobre do que falta; se
+  nem assim a área é coberta, o mapa base é recusado com erro próprio que sugere aumentar o
   teto de nuvem. A cobertura DEVE ser julgada pela geometria real do
   footprint (a faixa rotacionada da cena, `Polygon`/`MultiPolygon` do
   catálogo), nunca só pela sua caixa envolvente — os cantos da caixa podem
-  não ter imagem nenhuma; a caixa serve apenas como pré-filtro. No mosaico
-  de duas cenas, onde elas se sobrepõem vale a imagem da menos nublada.
+  não ter imagem nenhuma; a caixa serve apenas como pré-filtro. No
+  mosaico, onde as cenas se sobrepõem vale a imagem da menos nublada.
 - **FR-011**: Cada arquivo construído DEVE ser registrado pelo mesmo fluxo
   interno do registro manual (mesma inspeção de conteúdo, mesma área
   detectada do arquivo), assim que fica pronto, na ordem elevação
@@ -399,14 +405,14 @@ o aviso no resumo, com o comando terminando em sucesso.
   desconhecidos, margem negativa ou não finita, teto de nuvem fora de
   0–100, nome vazio ou inutilizável como nome de arquivo — DEVEM ser
   recusados antes de qualquer download, com o detalhe do que está errado.
-  O mesmo vale para a área: uma área de construção acima de 25.000 km²
+  O mesmo vale para a área: uma área de construção acima de 100.000 km²
   DEVE ser recusada como pedido inválido, antes de qualquer download,
-  dizendo o tamanho da área e a saída (margem menor ou trajeto dividido).
-  O teto recusa o absurdo, não o uso real: um trajeto de 300 km com a
-  margem padrão tem caixa de uns 3.700 km², um corredor reto de 1.000 km
-  uns 12.000 km², e um tile Sentinel-2 tem cerca de 110 × 110 km — nem o
-  mosaico de duas cenas cobre muito além do teto, e só a elevação nesse
-  tamanho já passa de uma centena de megabytes antes de comprimir.
+  dizendo o tamanho da área e a saída (trajeto dividido). A área inclui o
+  que o `fly` padrão enxerga, que cresce com o trajeto: um pedal cuja
+  caixa tem uns 18 km de lado já pede uns 30.000 km², porque a abertura
+  enquadra o trajeto inteiro de longe. O teto (antes 25.000 km², subido
+  para 100.000 km² em 2026-12-25) cobre as corridas e os pedais para que
+  a ferramenta existe e recusa o que baixaria um país pequeno.
 - **FR-018**: Falha de download (serviço fora do ar, erro HTTP, limite de
   pedidos após nova tentativa), ausência de cena que cubra a área, GDAL
   ausente, pedido inválido, área já coberta, interrupção pelo usuário e
@@ -477,9 +483,11 @@ o aviso no resumo, com o comando terminando em sucesso.
 - Os padrões (estilo `hybrid`, os dois tipos, rótulos `places`, margem de
   6 km, teto de nuvem de 20%) vivem na configuração da ferramenta, como os
   padrões dos outros comandos, e as flags os sobrescrevem por execução.
-- A margem padrão de 6 km foi escolhida para cobrir o que a câmera do voo
-  enxerga em volta do trajeto nos enquadramentos usuais; quem voa mais
-  longe ou mais inclinado aumenta a margem.
+- A margem padrão de 6 km sozinha não cobria o que a câmera do `fly`
+  padrão enxerga: num teste ao vivo com um trajeto de 1,4 km, o `fly`
+  pediu uns 9 km. Por isso a área passou a somar a área de interesse do
+  plano padrão (FR-005). Quem voa mais longe ou mais inclinado que o
+  padrão ainda pode precisar de `--margin` maior.
 - O GDAL é pré-requisito só do `build`, documentado como o `ffmpeg` já é
   para o `video`: instalado pelo usuário, detectado em execução, nunca
   baixado nem embutido pela ferramenta.

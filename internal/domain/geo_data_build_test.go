@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -444,8 +445,8 @@ func Test_GeoDataBuildRequest_EnsureAreaWithinLimit(t *testing.T) {
 	})
 
 	t.Run("should accept a long, thin corridor", func(t *testing.T) {
-		// given an area about 2,226 km long and 11 km tall, just under
-		// the limit: a very long track is not what the limit refuses
+		// given an area about 2,226 km long and 11 km tall: a very long
+		// track is not what the limit refuses
 		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 0.1, MinLongitude: 0, MaxLongitude: 20}
 
 		// when
@@ -455,9 +456,23 @@ func Test_GeoDataBuildRequest_EnsureAreaWithinLimit(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("should refuse an area past the limit, saying its size and the way out", func(t *testing.T) {
-		// given an area of about 223 by 223 km
+	t.Run("should accept what the camera of a long ride sees", func(t *testing.T) {
+		// given an area of about 223 by 223 km, some 49,700 square
+		// kilometers: the opening of a ride whose bounding box is some
+		// 25 km across sees about this much
 		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 2, MinLongitude: 0, MaxLongitude: 2}
+
+		// when
+		err := request.EnsureAreaWithinLimit(area)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should refuse an area past the limit, saying its size and the way out", func(t *testing.T) {
+		// given an area of about 334 by 334 km, some 111,000 square
+		// kilometers
+		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 3, MinLongitude: 0, MaxLongitude: 3}
 
 		// when
 		err := request.EnsureAreaWithinLimit(area)
@@ -465,8 +480,8 @@ func Test_GeoDataBuildRequest_EnsureAreaWithinLimit(t *testing.T) {
 		// then
 		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
 		assert.ErrorContains(t, err, "square kilometers")
-		assert.ErrorContains(t, err, "25000")
-		assert.ErrorContains(t, err, "--margin")
+		assert.ErrorContains(t, err, "100000")
+		assert.ErrorContains(t, err, "split the track")
 	})
 }
 
@@ -775,5 +790,109 @@ func Test_NewGeoDataSourceWithOrigin(t *testing.T) {
 
 		// then
 		assert.Empty(t, source.Origin)
+	})
+}
+
+func Test_BuildArea(t *testing.T) {
+	margin := domain.BoundingBox{MinLatitude: -13.5, MaxLatitude: -13.4, MinLongitude: -40.0, MaxLongitude: -39.9}
+
+	t.Run("should take in what the flight sees beyond the margin", func(t *testing.T) {
+		// given a view reaching past the margin to the west and the north,
+		// and inside it to the east and the south
+		view := domain.BoundingBox{MinLatitude: -13.45, MaxLatitude: -13.3, MinLongitude: -40.1, MaxLongitude: -39.95}
+
+		// when
+		area, err := domain.BuildArea(margin, view)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, domain.BoundingBox{MinLatitude: -13.5, MaxLatitude: -13.3, MinLongitude: -40.1, MaxLongitude: -39.9}, area)
+	})
+
+	t.Run("should keep the margin when the flight sees nothing", func(t *testing.T) {
+		// when the plan has no frames, and so no area of interest
+		area, err := domain.BuildArea(margin, domain.BoundingBox{})
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, margin, area)
+	})
+
+	t.Run("should refuse a view crossing the antimeridian", func(t *testing.T) {
+		// given
+		view := domain.BoundingBox{MinLatitude: -13.5, MaxLatitude: -13.4, MinLongitude: 179.9, MaxLongitude: -179.9, CrossesAntimeridian: true}
+
+		// when
+		_, err := domain.BuildArea(margin, view)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+}
+
+func Test_SelectScenes_Mosaic(t *testing.T) {
+	// a 3 by 3 degree area, and scenes of one degree square: no one scene
+	// and no two together cover it, only a mosaic does
+	area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 3, MinLongitude: 0, MaxLongitude: 3}
+	cell := func(id string, cloud float64, latitude, longitude float64) domain.SatelliteScene {
+		return domain.SatelliteScene{
+			ID: id, CloudCoverPercent: cloud,
+			Footprint: domain.BoundingBox{MinLatitude: latitude, MaxLatitude: latitude + 1, MinLongitude: longitude, MaxLongitude: longitude + 1},
+		}
+	}
+	grid := func(cloud float64) []domain.SatelliteScene {
+		var scenes []domain.SatelliteScene
+		for row := 0; row < 3; row++ {
+			for column := 0; column < 3; column++ {
+				scenes = append(scenes, cell(fmt.Sprintf("S%d%d", row, column), cloud+float64(row*3+column), float64(row), float64(column)))
+			}
+		}
+		return scenes
+	}
+
+	t.Run("should mosaic as many scenes as it takes to cover the area, least cloudy first", func(t *testing.T) {
+		// given the nine scenes of the area, and a cloudier copy of one
+		// of them that adds nothing
+		scenes := append(grid(1), cell("S11-cloudy", 19, 1, 1))
+
+		// when
+		selected := domain.SelectScenes(scenes, area)
+
+		// then
+		require.Len(t, selected, 9)
+		for i := 1; i < len(selected); i++ {
+			assert.LessOrEqual(t, selected[i-1].CloudCoverPercent, selected[i].CloudCoverPercent)
+		}
+		for _, scene := range selected {
+			assert.NotEqual(t, "S11-cloudy", scene.ID)
+		}
+	})
+
+	t.Run("should find nothing when the scenes leave part of the area uncovered", func(t *testing.T) {
+		// given every scene but the middle one
+		var scenes []domain.SatelliteScene
+		for _, scene := range grid(1) {
+			if scene.ID != "S11" {
+				scenes = append(scenes, scene)
+			}
+		}
+
+		// when
+		selected := domain.SelectScenes(scenes, area)
+
+		// then
+		assert.Nil(t, selected)
+	})
+
+	t.Run("should still prefer one scene, or two, when they cover the area", func(t *testing.T) {
+		// given the mosaic scenes and one scene covering everything
+		whole := domain.SatelliteScene{ID: "WHOLE", CloudCoverPercent: 15, Footprint: domain.BoundingBox{MinLatitude: -1, MaxLatitude: 4, MinLongitude: -1, MaxLongitude: 4}}
+		scenes := append(grid(1), whole)
+
+		// when
+		selected := domain.SelectScenes(scenes, area)
+
+		// then
+		assert.Equal(t, []domain.SatelliteScene{whole}, selected)
 	})
 }
