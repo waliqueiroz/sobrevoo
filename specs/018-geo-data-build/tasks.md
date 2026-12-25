@@ -207,6 +207,23 @@ registro incompleto).
 - [ ] T052 Rodar `quickstart.md` por inteiro com o GDAL real e rede real, anotando os valores marcados **(anotar)**; corrigir o que a validação revelar (é ela que prova o que os testes com mocks e scripts falsos não provam)
 - [X] T053 Verificação final: `gofmt`, `make lint` (`go vet ./...`), `make test` verdes e `make generate` sem diff
 
+## Phase 7: Correções do review do PR (2026-12-25)
+
+**Propósito**: os dez comentários de review do PR #3, todos pertinentes,
+cada um com teste no padrão da casa e spec atualizada onde o
+comportamento muda.
+
+- [X] T054 Elevação meio pixel deslocada: `-nomd` no `CropElevation` de `internal/infra/outbound/gdal/processor.go`, para a extensão registrada ser exata e a recusa FR-009 disparar; limitação do inspetor com `RasterPixelIsPoint` registrada nas Suposições da spec (outro PR)
+- [X] T055 Footprint da cena é a geometria, não a caixa: `Outline []FootprintPolygon` em `domain.SatelliteScene`, cobertura por grade de pontos + point-in-polygon em `SelectScenes` (caixa como pré-filtro, vale para uma cena e para o par), decodificação `Polygon`/`MultiPolygon` em `internal/infra/outbound/earthsearch/catalog.go`
+- [X] T056 Mosaico: a cena menos nublada pinta por cima — `SelectScenes` continua devolvendo da menos para a mais nublada (resumo e procedência nessa ordem) e o adapter `gdal` entrega as entradas ao `gdalwarp` em ordem inversa; contrato anotado na porta `RasterProcessor.WarpImagery`
+- [X] T057 Limite de área e de tiles: teto de 25.000 km² validado no domínio antes de qualquer download (`ErrInvalidBuildRequest`, FR-017) e zoom máximo dos tiles pela resolução real do canvas no `basemapcomposer` (o recorte limita a escolha aos níveis oferecidos, FR-013)
+- [X] T058 Earth Search sem retry: uma nova tentativa em 429/5xx após espera curta, respeitando o contexto, no padrão do Overpass (`httptest`)
+- [X] T059 Água como relação: `relation[natural=water]` na query do Overpass, anéis externos costurados dos segmentos membros em `featuresOf`, cache versionado (`overpass-v2-`); ilhas (anéis internos) não recortadas, limitação na spec
+- [X] T060 Cópia desnecessária do canvas: o `*image.RGBA` decodificado é usado direto quando ancorado na origem, copiado só nos outros casos
+- [X] T061 Arquivo de destino existente sobrescrito em silêncio: existência dos destinos checada no `Build` antes de qualquer download e recusada sem `--force` (FR-009)
+- [X] T062 Resumo de `--only elevation` sem linha de estilo (só há estilo quando houve mapa base)
+- [X] T063 Pirâmide de tiles amostra com `math.Floor` (nível igual ou mais fino, nunca mais grosso)
+
 ---
 
 ## Dependências e Ordem de Execução

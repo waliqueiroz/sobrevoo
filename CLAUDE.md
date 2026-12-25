@@ -955,17 +955,24 @@ com cache em disco; a resposta do Overpass é cacheada por hash da área.
 Estilos: `hybrid` (padrão; imagem com ruas, águas e nomes de lugares por
 cima), `satellite` (só a imagem) e `map` (ruas sobre hillshade do relevo,
 sem imagem); `--labels places|none`, `--only both|base-map|elevation`,
-`--max-cloud` (20% por padrão) e `--force`. A cena é a de menor nuvem cujo
-footprint cobre a área; se nenhuma cobre, até duas complementares em
-mosaico; se nem assim, `ErrNoSceneFound` (62) sem construir o mapa. O
+`--max-cloud` (20% por padrão) e `--force`. A cena é a de menor nuvem cuja
+geometria real de footprint cobre a área (a caixa envolvente é só
+pré-filtro); se nenhuma cobre, até duas complementares em mosaico, com a
+menos nublada pintando por cima onde se sobrepõem; se nem assim,
+`ErrNoSceneFound` (62) sem construir o mapa. Área acima de 25.000 km² é
+recusada no domínio antes de baixar (`ErrInvalidBuildRequest`, 59). O
 canvas é Web Mercator sobre a área, a 1,5 m/px com teto de 10000 px por
-lado; tiles PNG de 256, zooms 11–17, TMS no MBTiles, com os `bounds`
-declarados sendo a extensão exata dos tiles do zoom máximo — o que o
-registro e o recorte já esperam de um mapa qualquer. O relevo sai em
-EPSG:4326 recortado na área, GeoTIFF DEFLATE float32, nodata -9999 — o que
-o inspetor já exige de um relevo qualquer. Sem `--force`, nome já usado
-(`ErrDataSourceNameAlreadyUsed`, 8) ou cobertura existente dos tipos
-pedidos (`ErrGeoDataAlreadyCovered`, 63) recusa **antes de baixar**; com
+lado; tiles PNG de 256, zooms 11 até no máximo 17 — o zoom máximo escrito
+segue a resolução real do canvas —, TMS no MBTiles, com os `bounds`
+declarados sendo a extensão exata dos tiles do zoom máximo escrito — o que
+o registro e o recorte já esperam de um mapa qualquer. O relevo sai em
+EPSG:4326 recortado na área, GeoTIFF DEFLATE float32, nodata -9999, com
+`-nomd` para não copiar o `AREA_OR_POINT=Point` do DEM (a extensão
+registrada é exata, sem deslocamento de meio pixel) — o que o inspetor já
+exige de um relevo qualquer. Sem `--force`, nome já usado
+(`ErrDataSourceNameAlreadyUsed`, 8), cobertura existente dos tipos
+pedidos ou arquivo de destino já existente (`ErrGeoDataAlreadyCovered`,
+63) recusa **antes de baixar**; com
 `--force`, os arquivos são substituídos por publicação atômica e as
 entradas, trocadas. A ordem é elevação primeiro (o estilo `map` precisa do
 DEM para o hillshade, e ela é rápida), depois o mapa, e cada arquivo é

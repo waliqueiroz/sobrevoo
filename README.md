@@ -610,14 +610,16 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   a cena de satélite pode ter, em porcentagem (20 por padrão); a cena
   escolhida é sempre a de menor nuvem que cobre a área — se nenhuma cobre
   sozinha, duas complementares são combinadas, e se nem assim, o comando
-  recusa sem construir nada. Sem `--force`, um nome já registrado ou uma
-  área já coberta pelos dados registrados recusa a construção antes de
-  baixar qualquer coisa; com `--force`, os arquivos e registros do mesmo
-  nome são substituídos. O relevo é construído e registrado primeiro: se o
-  mapa falhar depois, o relevo fica registrado e o erro diz isso. Avisos no
-  resumo apontam uma cena com nuvem acima de 10% ou uma área com poucas
-  ruas mapeadas. Um trajeto que cruza o meridiano de 180° não pode ser
-  construído.
+  recusa sem construir nada. Sem `--force`, um nome já registrado, uma
+  área já coberta pelos dados registrados ou um arquivo de destino já
+  existente em `~/.sobrevoo/data/` recusa a construção antes de baixar
+  qualquer coisa; com `--force`, os arquivos e registros do mesmo nome são
+  substituídos. Uma área de construção acima de 25.000 km² também é
+  recusada antes de baixar: diminua a margem ou divida o trajeto. O relevo
+  é construído e registrado primeiro: se o mapa falhar depois, o relevo
+  fica registrado e o erro diz isso. Avisos no resumo apontam uma cena com
+  nuvem acima de 10% ou uma área com poucas ruas mapeadas. Um trajeto que
+  cruza o meridiano de 180° não pode ser construído.
 
 ```console
 $ sobrevoo geodata list
@@ -830,11 +832,11 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `56` | nome registrado como o outro tipo (um relevo pedido como mapa base, ou o contrário) | `--base-map`/`--elevation` |
 | `57` | `geodata clear` sem `--confirm` | `geodata clear` |
 | `58` | recorte guardado feito de outras fontes que as pedidas agora (uso interno do reaproveitamento) | `fly --keep` |
-| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°) | `geodata build` |
+| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 25.000 km²) | `geodata build` |
 | `60` | GDAL indisponível ou antigo demais | `geodata build` |
 | `61` | falha ao baixar os dados abertos | `geodata build` |
 | `62` | nenhuma cena de satélite cobre a área dentro da nuvem máxima | `geodata build` |
-| `63` | área já coberta pelos dados registrados (use `--force` para construir mesmo assim) | `geodata build` |
+| `63` | área já coberta pelos dados registrados, ou arquivo de destino já existente (use `--force` para construir mesmo assim) | `geodata build` |
 | `64` | construção interrompida | `geodata build` |
 | `65` | falha durante a construção | `geodata build` |
 

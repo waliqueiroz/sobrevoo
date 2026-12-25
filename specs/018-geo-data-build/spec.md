@@ -72,6 +72,24 @@
   atribuição exigida pelas licenças das fontes. Fontes registradas à mão
   continuam sem procedência, como hoje.
 
+### Session 2026-12-25 (review do PR)
+
+- Q: Os dez comentários de review do PR foram todos pertinentes; o que
+  mudou de comportamento? → A: (1) o recorte de elevação descarta os
+  metadados `PixelIsPoint` do DEM (`-nomd`), para a extensão registrada
+  ser exata e a recusa FR-009 disparar; (2) a cobertura de cena é julgada
+  pela geometria real do footprint, com a caixa só como pré-filtro
+  (FR-010); (3) no mosaico, a cena menos nublada pinta por cima;
+  (4) área acima de 25.000 km² é recusada antes de baixar (FR-017) e o
+  zoom máximo dos tiles segue a resolução do canvas (FR-013); (5) o
+  catálogo de cenas ganha a mesma nova tentativa do Overpass em 429/5xx;
+  (6) água como relação entra pelos anéis externos (ilhas não recortadas,
+  limitação anotada nas Suposições); (7) o canvas decodificado não é
+  copiado à toa; (8) arquivo de destino já existente é recusado sem
+  `--force` (FR-009); (9) o resumo de `--only elevation` não mostra
+  estilo; (10) a pirâmide de tiles amostra de nível igual ou mais fino,
+  nunca mais grosso.
+
 ## Cenários de Usuário e Testes *(obrigatório)*
 
 ### História de Usuário 1 - Do trajeto ao mapa pronto, num comando (Prioridade: P1)

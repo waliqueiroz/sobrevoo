@@ -57,10 +57,13 @@ instalação do erro cobre os três.
 de estrutura.
 
 **Metas de Desempenho**: nenhuma meta numérica nova — o `build` é
-dominado por rede e pelo GDAL. Os limites que existem são de tamanho: o
-canvas do mapa tem teto de 10000 px por lado (a resolução de 1,5 m/px cai
-para caber), e a leitura remota dos COGs é por range requests com cache,
-nunca a cena inteira.
+dominado por rede e pelo GDAL. Os limites que existem são de tamanho: a
+área de construção tem teto de 25.000 km², recusado no domínio antes de
+qualquer download (FR-017); o canvas do mapa tem teto de 10000 px por
+lado (a resolução de 1,5 m/px cai para caber) e o zoom máximo dos tiles
+segue a resolução real do canvas, em vez de ampliar os mesmos pixels até
+o 17 (FR-013); e a leitura remota dos COGs é por range requests com
+cache, nunca a cena inteira.
 
 **Restrições**: recusar cedo — pedido inválido, GDAL ausente, área
 inválida, nome usado e cobertura existente são recusados antes de

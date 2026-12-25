@@ -79,6 +79,19 @@ sv geodata build $TRACK --name pedalada; echo "código: $?"
 
 sv geodata build $TRACK --name outro-nome; echo "código: $?"
 # esperado: 63 (área já coberta), nomeando a fonte e o tipo já cobertos
+# — inclusive a elevação: a extensão registrada dela é exata, sem o
+# deslocamento de meio pixel do DEM PixelIsPoint
+
+# arquivo de destino já existente, sem entrada no registro:
+sv geodata remove pedalada
+sv geodata build $TRACK --name pedalada --only base-map; echo "código: $?"
+# esperado: 63, nomeando o arquivo pedalada.mbtiles que já existe;
+# sem --force ele não é sobrescrito em silêncio
+
+# área acima do teto de 25.000 km²:
+sv geodata build $TRACK --name enorme --margin 200; echo "código: $?"
+# esperado: 59 (pedido inválido), dizendo o tamanho da área e o teto,
+# antes de qualquer download
 
 sv geodata build $TRACK --name pedalada --force; echo "código: $?"
 # esperado: 0; arquivos sobrescritos e entradas substituídas
@@ -99,7 +112,8 @@ sv geodata build $TRACK --name so-ruas --style map --only base-map --force
 # nenhum arquivo de elevação novo em $SVHOME/.sobrevoo/data/
 
 sv geodata build $TRACK --name so-relevo --only elevation --force
-# esperado: só "so-relevo-elevation" registrado; nenhum download de cena/vetor
+# esperado: só "so-relevo-elevation" registrado; nenhum download de cena/vetor;
+# o resumo não traz linha de estilo (não houve mapa base)
 
 sv geodata build $TRACK --name sem-rotulos --labels none --only base-map --force
 # esperado: mapa híbrido sem nomes de lugares

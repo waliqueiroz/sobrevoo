@@ -97,18 +97,29 @@ func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, l
 func (r GeoDataBuildRequest) BaseMapName() string   // = Name
 func (r GeoDataBuildRequest) ElevationName() string // = Name + "-elevation"
 
-type Scene struct {
+type SatelliteScene struct {
     ID                string
     Date              time.Time
     CloudCoverPercent float64
     ImageURL          string
-    Footprint         BoundingBox
+    Footprint         BoundingBox        // caixa envolvente: só pré-filtro
+    Outline           []FootprintPolygon // geometria real da faixa da cena
+}
+
+type FootprintPolygon struct {
+    Outer []Coordinate
+    Holes [][]Coordinate
 }
 
 // SelectScenes picks, by ascending cloud cover, the one scene whose
-// footprint contains area, or the complementary pair whose union does,
-// or nil when no one or two scenes cover it (FR-010).
-func SelectScenes(scenes []Scene, area BoundingBox) []Scene
+// outline covers area, or the complementary pair whose outlines together
+// do, or nil when no one or two scenes cover it (FR-010). Coverage is
+// judged on the outline (a grid of points over the area, point-in-polygon
+// on each), never on the bounding box alone; a scene with no outline is
+// judged by its box. The pair comes least cloudy first, and where the two
+// overlap the less cloudy image is what shows (the raster adapter hands
+// them to gdalwarp in reverse, since it paints its inputs in order).
+func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene
 
 type FeatureKind string // "road" | "water" | "place"
 const (
