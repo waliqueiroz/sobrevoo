@@ -144,6 +144,31 @@ func Test_Load(t *testing.T) {
 	})
 }
 
+func Test_Load_GeoDataBuild(t *testing.T) {
+	t.Run("should resolve the data and cache directories under the user's home directory", func(t *testing.T) {
+		// given
+		home, err := os.UserHomeDir()
+		require.NoError(t, err)
+
+		// when
+		cfg, err := config.Load()
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(home, ".sobrevoo", "data"), cfg.DataDirectory)
+		assert.Equal(t, filepath.Join(home, ".sobrevoo", "cache"), cfg.CacheDirectory)
+	})
+
+	t.Run("should default the build to a hybrid base map with place names, a 6 km margin and at most 20% cloud", func(t *testing.T) {
+		// given / when
+		cfg, err := config.Load()
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, config.BuildDefaults{Style: config.BuildStyleHybrid, Labels: config.LabelModePlaces, MarginKilometers: 6, MaxCloudPercent: 20}, cfg.BuildDefaults)
+	})
+}
+
 func Test_Load_Video(t *testing.T) {
 	t.Run("should default the quality of the video to medium, for publishing", func(t *testing.T) {
 		// given / when

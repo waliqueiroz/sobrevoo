@@ -273,6 +273,34 @@ func Test_ExitCode(t *testing.T) {
 		assert.Equal(t, 58, cli.ExitCode(domain.ErrSliceUsesDifferentSource))
 	})
 
+	t.Run("should map ErrInvalidBuildRequest to 59", func(t *testing.T) {
+		assert.Equal(t, 59, cli.ExitCode(domain.ErrInvalidBuildRequest))
+	})
+
+	t.Run("should map ErrRasterToolUnavailable to 60", func(t *testing.T) {
+		assert.Equal(t, 60, cli.ExitCode(domain.ErrRasterToolUnavailable))
+	})
+
+	t.Run("should map ErrGeoDataDownloadFailed to 61", func(t *testing.T) {
+		assert.Equal(t, 61, cli.ExitCode(domain.ErrGeoDataDownloadFailed))
+	})
+
+	t.Run("should map ErrNoSceneFound to 62", func(t *testing.T) {
+		assert.Equal(t, 62, cli.ExitCode(domain.ErrNoSceneFound))
+	})
+
+	t.Run("should map ErrGeoDataAlreadyCovered to 63", func(t *testing.T) {
+		assert.Equal(t, 63, cli.ExitCode(domain.ErrGeoDataAlreadyCovered))
+	})
+
+	t.Run("should map ErrGeoDataBuildInterrupted to 64", func(t *testing.T) {
+		assert.Equal(t, 64, cli.ExitCode(domain.ErrGeoDataBuildInterrupted))
+	})
+
+	t.Run("should map ErrGeoDataBuildFailed to 65", func(t *testing.T) {
+		assert.Equal(t, 65, cli.ExitCode(domain.ErrGeoDataBuildFailed))
+	})
+
 	t.Run("should map a wrapped sixth-stage error to its code", func(t *testing.T) {
 		// given
 		err := fmt.Errorf("%w: 4 missing (12-15)", domain.ErrFrameSequenceInvalid)

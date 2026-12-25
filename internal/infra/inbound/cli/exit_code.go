@@ -130,6 +130,20 @@ func ExitCode(err error) int {
 		return 57
 	case errors.Is(err, domain.ErrSliceUsesDifferentSource):
 		return 58
+	case errors.Is(err, domain.ErrInvalidBuildRequest):
+		return 59
+	case errors.Is(err, domain.ErrRasterToolUnavailable):
+		return 60
+	case errors.Is(err, domain.ErrGeoDataDownloadFailed):
+		return 61
+	case errors.Is(err, domain.ErrNoSceneFound):
+		return 62
+	case errors.Is(err, domain.ErrGeoDataAlreadyCovered):
+		return 63
+	case errors.Is(err, domain.ErrGeoDataBuildInterrupted):
+		return 64
+	case errors.Is(err, domain.ErrGeoDataBuildFailed):
+		return 65
 	default:
 		// Anything else (file-open I/O errors, malformed-but-recognized
 		// content, CLI usage errors not already handled by Cobra itself) is

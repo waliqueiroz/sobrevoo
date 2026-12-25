@@ -49,6 +49,9 @@ func formatGeoDataList(summaries []domain.GeoDataSummary) string {
 	var b strings.Builder
 	for _, summary := range summaries {
 		fmt.Fprintf(&b, "%s (%s): %s", summary.Source.Name, summary.Source.Type, formatBoundingBox(summary.Source.BoundingBox))
+		if summary.Source.Origin != "" {
+			fmt.Fprintf(&b, " [%s]", summary.Source.Origin)
+		}
 		if !summary.Available {
 			fmt.Fprint(&b, " (file not found)")
 		}
