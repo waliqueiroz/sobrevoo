@@ -230,6 +230,14 @@ func (p Processor) Hillshade(ctx context.Context, elevationPath string, area dom
 // data. A one-degree tile the bucket does not have — open ocean — is left
 // out instead of failing the crop; only when no tile exists at all does the
 // crop fail, as a download that found nothing.
+//
+// The DEM tiles are PixelIsPoint, and gdalwarp copies that AREA_OR_POINT=
+// Point metadata over by default: the tiepoint then names the center of the
+// corner pixel instead of its corner, so the extent the registry reads back
+// sits half a pixel off the area that was asked for, and a second build of
+// the same area is not refused as already covered. -nomd drops the copied
+// metadata, the crop comes out AREA_OR_POINT=Area, and its registered
+// extent is exactly area.
 func (p Processor) CropElevation(ctx context.Context, area domain.BoundingBox, destination string) error {
 	if err := checkArea(area); err != nil {
 		return err
@@ -244,6 +252,7 @@ func (p Processor) CropElevation(ctx context.Context, area domain.BoundingBox, d
 
 	arguments := []string{
 		"-overwrite",
+		"-nomd",
 		"-t_srs", "EPSG:4326",
 		"-te", number(area.MinLongitude), number(area.MinLatitude), number(area.MaxLongitude), number(area.MaxLatitude),
 		"-tr", number(elevationResolutionDegrees), number(elevationResolutionDegrees),

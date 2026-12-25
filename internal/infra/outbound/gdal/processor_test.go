@@ -436,6 +436,8 @@ func Test_Processor_CropElevation(t *testing.T) {
 		recorded := calls(t, log)
 		require.Len(t, recorded, 1)
 		call := recorded[0]
+		assert.Contains(t, call, "-nomd",
+			"the PixelIsPoint metadata of the DEM must not be copied, or the registered extent sits half a pixel off")
 		assert.Equal(t, "EPSG:4326", argument(t, call, "-t_srs"))
 		assert.Equal(t, []string{"-40.02", "-13.53", "-39.85", "-13.36"}, arguments(t, call, "-te", 4))
 		assert.Equal(t, "-9999", argument(t, call, "-dstnodata"))

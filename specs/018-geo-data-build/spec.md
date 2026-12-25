@@ -448,3 +448,10 @@ o aviso no resumo, com o comando terminando em sucesso.
   `--force`; não há atualização automática, agendada ou em segundo plano.
 - Construir para uma área arbitrária (sem trajeto) está fora de escopo: a
   área sempre nasce de um trajeto, que é o que o usuário tem na mão.
+- A elevação construída sai com `AREA_OR_POINT=Area` (o recorte descarta os
+  metadados copiados do DEM, que é `PixelIsPoint`): sem isso a extensão
+  registrada ficaria deslocada de meio pixel e a recusa por área já coberta
+  (FR-009) não dispararia num segundo `build` da mesma área. Limitação
+  conhecida, fora desta etapa: o inspetor de arquivos registrados à mão
+  ainda não respeita `RasterPixelIsPoint`, então um GeoTIFF `PixelIsPoint`
+  registrado manualmente pode ter a extensão lida meio pixel deslocada.
