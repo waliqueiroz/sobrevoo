@@ -76,6 +76,27 @@ func Test_GeoDataListCommand_Execute(t *testing.T) {
 		assert.Contains(t, stdout, "file not found")
 	})
 
+	t.Run("should show the origin of a source built by geodata build, and none for one registered by hand", func(t *testing.T) {
+		// given
+		origin := "built by geodata build: Sentinel-2 S2A_MSIL2A_20261130 2026-11-30 + OpenStreetMap (hybrid)"
+		summaries := []domain.GeoDataSummary{
+			{Source: domain.GeoDataSource{Name: "itaquara", Type: domain.DataTypeBaseMap, Origin: origin}, Available: true},
+			{Source: domain.GeoDataSource{Name: "europa-mapa", Type: domain.DataTypeBaseMap}, Available: true},
+		}
+
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().List().Return(summaries, nil)
+
+		// when
+		stdout, err := executeGeoDataListCommand(t, mockedService)
+
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "["+origin+"]")
+		assert.NotContains(t, stdout, "europa-mapa (base map): lat [0.000000, 0.000000], lon [0.000000, 0.000000] [")
+	})
+
 	t.Run("should print a clear message when no source is registered", func(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)

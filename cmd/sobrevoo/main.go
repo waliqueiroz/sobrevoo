@@ -10,12 +10,16 @@ import (
 
 	"github.com/waliqueiroz/sobrevoo/internal/application"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/inbound/cli"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/basemapcomposer"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/basemapreader"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/config"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/earthsearch"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/elevationreader"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/filechecker"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/gdal"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geodatainspector"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/jsonfile"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/overpass"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/pngfile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/simplifier"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/smoother"
@@ -47,11 +51,23 @@ func run() int {
 	cameraPlanReader := jsonfile.NewCameraPlanReader()
 	cameraPlanService := application.NewCameraPlanService(trackService, cameraPlanExporter, cameraPlanReader, domainCameraTuning(cfg.CameraTuning))
 
+	workspace := workingdir.NewOS()
+
 	geoDataInspector := geodatainspector.New()
 	elevationReader := elevationreader.NewGeoTIFF()
 	geoDataRepository := jsonfile.NewGeoDataRepository(cfg.RegistryPath)
 	geoDataFileChecker := filechecker.NewOS()
-	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader)
+	// "geodata build" (018-geo-data-build) is the one use case that goes to
+	// the network and to an external tool besides the video encoder: the
+	// scene catalog, the vector source and the raster processor are only
+	// ever exercised by it, and the GDAL programs are looked for when it
+	// runs, never at startup — who never builds needs no GDAL installed.
+	sceneCatalog := earthsearch.NewCatalog()
+	vectorSource := overpass.NewSource(cfg.CacheDirectory)
+	rasterProcessor := gdal.NewProcessor(cfg.CacheDirectory)
+	baseMapComposer := basemapcomposer.New()
+	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader,
+		sceneCatalog, vectorSource, rasterProcessor, baseMapComposer, workspace, cfg.DataDirectory)
 
 	baseMapReader := basemapreader.NewMBTiles()
 	geoSliceExporter := zipfile.NewGeoSliceExporter()
@@ -82,7 +98,6 @@ func run() int {
 	videoExporter := videofile.NewVideoExporter()
 	videoService := application.NewVideoService(frameRepository, videoEncoder, videoExporter)
 
-	workspace := workingdir.NewOS()
 	flightService := application.NewFlightService(cameraPlanService, geoSliceService, frameService, videoService, workspace)
 
 	geoDataCommand := cli.NewGeoDataCommand()
@@ -93,6 +108,9 @@ func run() int {
 	geoDataCommand.AddCommand(cli.NewGeoDataClearCommand(geoDataService))
 	geoDataCommand.AddCommand(cli.NewGeoDataSliceCommand(cameraPlanService, geoSliceService))
 	geoDataCommand.AddCommand(cli.NewGeoDataElevationCommand(geoDataService))
+	geoDataCommand.AddCommand(cli.NewGeoDataBuildCommand(geoDataService,
+		domainBuildStyle(cfg.BuildDefaults.Style), domainLabelMode(cfg.BuildDefaults.Labels),
+		cfg.BuildDefaults.MarginKilometers, cfg.BuildDefaults.MaxCloudPercent))
 
 	renderCommand := cli.NewRenderCommand()
 	renderCommand.AddCommand(cli.NewRenderFrameCommand(cameraPlanService, geoSliceService, frameService, defaultResolution, defaultAppearance, defaultOverlay))

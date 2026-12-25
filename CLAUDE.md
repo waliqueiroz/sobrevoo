@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Sobrevoo é uma ferramenta de linha de comando pessoal e open source, em Go,
 que vai gerar vídeos de sobrevoo a partir de trajetos GPS (no estilo
-Relive/Strava). Treze features estão implementadas até agora:
+Relive/Strava). Dezoito features estão implementadas até agora:
 `specs/001-gps-track-processing/` lê um trajeto GPX, trata ele (descarta
 pontos inválidos, reordena por tempo), reduz/suaviza o traçado, e imprime um
 resumo (comando `inspect`); `specs/002-geo-data-registry/` gerencia o
@@ -145,7 +145,24 @@ biblioteca padrão sabe ler), ou, na ausência de uma tag, uma indicação
 honesta de que é uma compilação de desenvolvimento, nunca um número de
 release inventado; uma compilação de release pode fixar a versão
 explicitamente no momento do build, com precedência sobre as outras duas
-fontes. Ainda não há áudio.
+fontes; e `specs/018-geo-data-build/` constrói o mapa base e o relevo da
+área em volta de um trajeto a partir de dados abertos e já os registra
+(comando `geodata build <trajeto.gpx> --name X`): imagem Sentinel-2 L2A
+via STAC Earth Search, ruas/águas/nomes do OpenStreetMap via Overpass
+(renderização própria, nunca tiles prontos) e relevo Copernicus DEM
+GLO-30, processados pelo GDAL que o usuário instala — ferramenta externa
+detectada em runtime, como o `ffmpeg` da etapa 6, exigida só de quem usa
+o comando e conferida antes de qualquer download. É a única exceção ao
+processamento offline: um comando de preparação explicitamente invocado
+pelo usuário baixa dados abertos para arquivos locais registrados
+(`~/.sobrevoo/data/<name>.mbtiles` e `<name>-elevation.tif`, registrados
+como `<name>` e `<name>-elevation`, com a procedência gravada e mostrada
+pelo `geodata list`); nenhum outro comando acessa a rede e nenhum dado
+vem embutido (emenda MINOR da constituição, 1.3.2→1.4.0, Princípios
+IV/V). Estilos `hybrid` (padrão), `satellite` e `map` (ruas sobre
+hillshade), `--only`, `--labels`, `--margin`, `--max-cloud` e `--force`
+controlam a construção; sem `--force`, nome em uso ou área já coberta
+recusa antes de baixar. Ainda não há áudio.
 
 **A constituição do projeto (`.specify/memory/constitution.md`) é
 vinculante.** Ela é curta — leia antes de fazer mudanças estruturais. As
@@ -169,6 +186,7 @@ go run ./cmd/sobrevoo plan path/to/track.gpx --duration 45 --distance high --asp
 go run ./cmd/sobrevoo geodata slice plan.json --export slice.zip --base-map ruas --elevation srtm-sp
 go run ./cmd/sobrevoo geodata elevation --lat -23.5505 --lon -46.6333
 go run ./cmd/sobrevoo geodata clear --confirm   # remove todas as entradas do registro, nunca os arquivos
+go run ./cmd/sobrevoo geodata build path/to/track.gpx --name regiao --style hybrid --margin 6   # baixa dados abertos e registra mapa+relevo; precisa do GDAL instalado
 go run ./cmd/sobrevoo render frame plan.json slice.zip --number 300 --output frame.png --trail-color "#00FF00" --marker-radius 0.03 --overlay-blocks distance,time
 go run ./cmd/sobrevoo render all plan.json slice.zip --output frames/ --resolution 1280x720
 go run ./cmd/sobrevoo video plan.json frames/ --output flight.mp4 --quality medium   # precisa do ffmpeg instalado
@@ -212,7 +230,14 @@ adapter.
   e/ou de elevação, com o método `Resolve(baseMaps, elevations)` que
   restringe as listas de candidatos a um só elemento por tipo antes de
   entregá-las ao mesmo `Route.Coverage`/`SelectSource` de sempre; e
-  `FlightRequest` ganhou `Selection`), construtores
+  `FlightRequest` ganhou `Selection`; e os da construção de dados
+  geográficos (etapa 18): `GeoDataBuildRequest` (validado por
+  `NewGeoDataBuildRequest`), `BuildStyle`, `BuildTarget`, `LabelMode`,
+  `Scene`, `FeatureKind`, `VectorFeature`, `RasterToolInfo`,
+  `ComposeRequest`, `BuildStage`, `GeoDataBuildProgress` e
+  `GeoDataBuildSummary` — e `GeoDataSource` ganhou `Origin`, a procedência
+  de uma fonte construída pelo `geodata build`, vazia numa registrada à
+  mão), construtores
   que carregam regra de negócio (`NewGeoDataSource`, `NewTrackSummary`,
   `NewCameraPlan`, que calcula o resumo a partir dos quadros, `NewGeoSlice`,
   que calcula o resumo do recorte e o põe em ordem, `NewCoordinate`,
@@ -270,14 +295,21 @@ adapter.
   `ErrDataSourceTypeMismatch` (um nome pedido explicitamente existe, mas é
   do outro tipo), `ErrRegistryClearNotConfirmed` (`geodata clear` sem
   `--confirm`) e `ErrSliceUsesDifferentSource` (a comparação de
-  `GeoSlice.EnsureUsesSources`, nunca devolvido a um usuário)), e
+  `GeoSlice.EnsureUsesSources`, nunca devolvido a um usuário); e os da
+  construção de dados (etapa 18): `ErrInvalidBuildRequest`,
+  `ErrRasterToolUnavailable`, `ErrGeoDataDownloadFailed`,
+  `ErrNoSceneFound`, `ErrGeoDataAlreadyCovered`,
+  `ErrGeoDataBuildInterrupted` e `ErrGeoDataBuildFailed`), e
   as portas
   `TrackParser`, `Simplifier`, `Smoother`, `GeoDataInspector`,
   `GeoDataRepository` (ganhou `Clear`, etapa 10), `FileChecker`, `CameraPlanExporter`,
   `CameraPlanReader`, `BaseMapReader`, `ElevationReader`, `GeoSliceExporter`,
   `GeoSliceReader`, `TileDecoder`, `FrameRepository`, `FrameExporter`,
   `VideoEncoder`, `VideoExporter`, `Workspace` (o diretório de quadros de
-  uma execução do comando único sem `--keep`).
+  uma execução do comando único sem `--keep`; reaproveitada pela etapa 18
+  para os intermediários da construção) e, na etapa 18, `SceneCatalog`,
+  `VectorSource`, `RasterProcessor` e `BaseMapComposer` (as quatro portas
+  da construção de dados geográficos, em `geo_data_build.go`).
   Qualquer DTO de saída que não seja um
   valor trivial (ex.: `GeoDataSummary`, `CoverageReport`, `TrackSummary`)
   também é um tipo de domínio comum — não um DTO de `internal/application`
@@ -293,8 +325,11 @@ adapter.
   lugar que sabe transformar um trajeto bruto em limpo ou tratado),
   `GeoDataService` (`Register`, `List`, `Remove`, `Clear` — etapa 10,
   limpa o registro inteiro, sem confirmação recusa citando a contagem —,
-  `CheckCoverage`, `ElevationAt`; `CheckCoverage` ganhou um parâmetro
-  `SourceSelection`, resolvido antes de tratar o trajeto), `CameraPlanService`
+  `CheckCoverage`, `ElevationAt` e, na etapa 18, `Build` — que orquestra
+  as quatro portas novas da construção sobre o mesmo fluxo interno de
+  registro do `Register`, com procedência; `CheckCoverage` ganhou um
+  parâmetro `SourceSelection`, resolvido antes de tratar o trajeto),
+  `CameraPlanService`
   (`Generate`, `Export`, `Load`) e
   `GeoSliceService` (`Generate` — ganhou o mesmo parâmetro `SourceSelection`
   —, `Sources`, `Export`, `Load`), `FrameService`
@@ -326,7 +361,15 @@ adapter.
   `libx264`, que o usuário instala — a ferramenta não o traz nem o baixa),
   `workingdir` (`NewOS()`: o diretório de quadros temporário de uma execução
   do comando único sem `--keep`, e o `--keep` criado se ainda não existir),
-  `config` (limiares internos fixos:
+  e os da construção de dados (etapa 18): `gdal`
+  (`NewProcessor(cacheDirectory)`: os programas externos `gdalwarp`/
+  `gdal_translate`/`gdaldem` que o usuário instala, como o `ffmpeg` — a
+  ferramenta não os traz nem os baixa; lê os COGs remotos por `/vsicurl/`),
+  `earthsearch` (`NewCatalog()`: o catálogo STAC Earth Search da imagem
+  Sentinel-2), `overpass` (`NewSource(cacheDirectory)`: ruas, águas e
+  lugares do OpenStreetMap via Overpass, com cache em disco por área) e
+  `basemapcomposer` (`New()`: desenha as feições sobre a imagem ou o
+  hillshade e escreve o MBTiles), `config` (limiares internos fixos:
   mínimo de pontos, velocidade máxima plausível, nível padrão, os
   `CameraTuning` do planejamento de câmera e os parâmetros padrão do plano —
   ainda sem fonte de configuração externa, mas o ponto de extensão já
@@ -336,11 +379,14 @@ adapter.
   `config.RenderDefaults` — resolução e, desde a etapa 8, também a aparência
   padrão (cor/espessura do traçado, cor/raio do marcador, cor do fundo, como
   texto hexadecimal) e, desde a etapa 9, a configuração de sobreposição
-  padrão (`OverlaysEnabled`, `OverlayBlocks`) —, `config.VideoDefaults`) e
+  padrão (`OverlaysEnabled`, `OverlayBlocks`) —, `config.VideoDefaults` e,
+  desde a etapa 18, `config.BuildDefaults` com `config.BuildStyle`/
+  `config.LabelMode`, ao lado de `DataDirectory`/`CacheDirectory`
+  (`~/.sobrevoo/data` e `~/.sobrevoo/cache`, ao lado do registro)) e
   **não importa o domínio**; quem os mapeia para os
   tipos de domínio é o composition root (`cmd/sobrevoo/config_mapping.go`,
-  função `domainAppearance` para a aparência e `domainOverlayConfig` para a
-  sobreposição).
+  função `domainAppearance` para a aparência, `domainOverlayConfig` para a
+  sobreposição e `domainBuildStyle`/`domainLabelMode` para a construção).
 - **`internal/infra/inbound/cli`** — o(s) comando(s) Cobra, e o lugar que
   traduz erros sentinela do domínio em códigos de saída de processo
   (`exit_code.go`); ver `specs/001-gps-track-processing/contracts/cli.md` e
@@ -353,7 +399,8 @@ adapter.
   `specs/008-frame-appearance/contracts/appearance-flags.md` e
   `specs/009-frame-overlays/contracts/overlay-flags.md` e
   `specs/010-geo-data-source-control/contracts/registry-clear.md` e
-  `specs/010-geo-data-source-control/contracts/source-selection-flags.md`
+  `specs/010-geo-data-source-control/contracts/source-selection-flags.md` e
+  `specs/018-geo-data-build/contracts/geodata-build.md`
   para o mapeamento exato.
   Na etapa 1, era também o único lugar que tocava o filesystem (`os.Open`,
   para obter o `io.Reader` que `TrackParser` espera). A partir da etapa 2
@@ -878,6 +925,78 @@ porta não, porque não há I/O real para substituir. Nenhum outro comando
 muda — nenhum subcomando `version` separado, nenhuma informação de data de
 build, commit, versão do Go ou verificação de atualização, tudo
 explicitamente fora de escopo.
+
+### A construção de dados geográficos (etapa 18)
+
+`geodata build <trajeto.gpx> --name X` (`specs/018-geo-data-build/`)
+constrói o mapa base e o relevo da área em volta de um trajeto — a caixa do
+trajeto limpo expandida por `--margin` (6 km por padrão) — a partir de
+dados abertos, e os registra pelo mesmo fluxo interno do `register`, com
+procedência (`GeoDataSource.Origin`, mostrada pelo `geodata list` entre
+colchetes): `~/.sobrevoo/data/<name>.mbtiles` registrado como `<name>` e
+`<name>-elevation.tif` como `<name>-elevation`; o cache do que se baixa no
+caminho fica em `~/.sobrevoo/cache`. É a **única exceção ao processamento
+offline** (emenda MINOR da constituição, 1.3.2→1.4.0, Princípios IV/V): um
+comando de preparação explicitamente invocado pelo usuário baixa dados
+abertos para arquivos locais registrados; nenhum outro comando acessa a
+rede e nenhum dado vem embutido no binário. As fontes são a imagem
+Sentinel-2 L2A (asset "visual") via STAC Earth Search, ruas/águas/lugares
+do OpenStreetMap via Overpass — renderização própria das feições, nunca
+tiles prontos de terceiros — e o relevo Copernicus DEM GLO-30, com as
+atribuições gravadas nos arquivos gerados. O **GDAL é ferramenta externa
+detectada em runtime, como o `ffmpeg`** (etapa 6): `gdalwarp`/
+`gdal_translate`/`gdaldem` procurados no `PATH`, versão conferida
+(`Probe`, ≥ 3.0) **antes de qualquer download**, erro acionável com dica de
+instalação quando ausente (`ErrRasterToolUnavailable`, código 60); quem não
+usa o `build` não precisa de GDAL, e nada é procurado na inicialização. Os
+COGs remotos (imagem e DEM) são lidos pelo próprio GDAL via `/vsicurl/`,
+com cache em disco; a resposta do Overpass é cacheada por hash da área.
+
+Estilos: `hybrid` (padrão; imagem com ruas, águas e nomes de lugares por
+cima), `satellite` (só a imagem) e `map` (ruas sobre hillshade do relevo,
+sem imagem); `--labels places|none`, `--only both|base-map|elevation`,
+`--max-cloud` (20% por padrão) e `--force`. A cena é a de menor nuvem cuja
+geometria real de footprint cobre a área (a caixa envolvente é só
+pré-filtro); se nenhuma cobre, até duas complementares em mosaico, com a
+menos nublada pintando por cima onde se sobrepõem; se nem assim,
+`ErrNoSceneFound` (62) sem construir o mapa. Área acima de 25.000 km² é
+recusada no domínio antes de baixar (`ErrInvalidBuildRequest`, 59). O
+canvas é Web Mercator sobre a área, a 1,5 m/px com teto de 10000 px por
+lado; tiles PNG de 256, zooms 11 até no máximo 17 — o zoom máximo escrito
+segue a resolução real do canvas —, TMS no MBTiles, com os `bounds`
+declarados sendo a extensão exata dos tiles do zoom máximo escrito — o que
+o registro e o recorte já esperam de um mapa qualquer. O relevo sai em
+EPSG:4326 recortado na área, GeoTIFF DEFLATE float32, nodata -9999, com
+`-nomd` para não copiar o `AREA_OR_POINT=Point` do DEM (a extensão
+registrada é exata, sem deslocamento de meio pixel) — o que o inspetor já
+exige de um relevo qualquer. Sem `--force`, nome já usado
+(`ErrDataSourceNameAlreadyUsed`, 8), cobertura existente dos tipos
+pedidos ou arquivo de destino já existente (`ErrGeoDataAlreadyCovered`,
+63) recusa **antes de baixar**; com
+`--force`, os arquivos são substituídos por publicação atômica e as
+entradas, trocadas. A ordem é elevação primeiro (o estilo `map` precisa do
+DEM para o hillshade, e ela é rápida), depois o mapa, e cada arquivo é
+registrado ao concluir: numa falha parcial, o que terminou fica registrado
+e o erro diz isso. Avisos no resumo: nuvem da cena acima de 10% ou OSM
+esparso (menos de 20 vias na área). Um trajeto que cruza o antimeridiano é
+recusado (`ErrInvalidBuildRequest`, 59), limitação documentada. Os demais
+códigos novos: 61 download falhou, 64 interrompido, 65 falha da construção.
+Progresso por estágio na saída de erro, resumo (área, cena, registros,
+avisos) na saída padrão, `Ctrl+C`/`SIGTERM` pelo mesmo `interruptContext`
+dos comandos que desenham.
+
+A orquestração é `GeoDataService.Build`, sobre quatro portas novas em
+`internal/domain/geo_data_build.go` — `SceneCatalog`, `VectorSource`,
+`RasterProcessor`, `BaseMapComposer` —, implementadas por `earthsearch`,
+`overpass`, `gdal` e `basemapcomposer`; a seleção de cenas
+(`SelectScenes`), a expansão da área (`BoundingBox.Expanded`), as origens e
+as atribuições são regra de domínio, e os adapters só falam com o mundo
+(HTTP, processo externo, desenho e escrita do MBTiles). Os destinos finais
+são passados aos adapters, que publicam atomicamente eles mesmos
+(temporário + rename no mesmo diretório); a porta `Workspace` guarda só os
+intermediários (o PNG do warp/hillshade). Os padrões do comando vêm de
+`config.BuildDefaults` (tipos próprios da config, mapeados no composition
+root), como os demais padrões da CLI.
 
 ### Portas, service layer e regra de negócio (Princípios I, II e IX da constituição)
 

@@ -6,11 +6,16 @@ virtual acompanha o caminho que você fez por cima do relevo real do terreno,
 vestido com um mapa à sua escolha, enquanto um marcador percorre o traçado e
 a distância, a elevação e o tempo da atividade aparecem na tela.
 
-Tudo roda no seu computador, sem conta, sem servidor e sem internet: o mapa e
-o relevo são arquivos que você mesmo baixa e apresenta ao Sobrevoo uma vez. A
-única dependência externa é o [`ffmpeg`](https://ffmpeg.org), que codifica o
-vídeo final. As mesmas entradas dão sempre o mesmo resultado, byte a byte (o
-vídeo, desde que com o mesmo `ffmpeg`).
+Tudo roda no seu computador, sem conta e sem servidor: o mapa e o relevo são
+arquivos locais, registrados uma vez e usados em todos os voos da região. A
+única exceção é o comando de preparação `geodata build`, que você invoca
+explicitamente para baixar dados abertos — imagem de satélite, ruas e relevo
+— e construir esses arquivos para você; nenhum outro comando acessa a rede,
+e o voo em si é sempre offline. As dependências externas são o
+[`ffmpeg`](https://ffmpeg.org), que codifica o vídeo final, e o
+[GDAL](https://gdal.org), só para quem usa o `geodata build`. As mesmas
+entradas dão sempre o mesmo resultado, byte a byte (o vídeo, desde que com o
+mesmo `ffmpeg`).
 
 O vídeo ainda não tem áudio.
 
@@ -35,6 +40,19 @@ winget install Gyan.FFmpeg     # Windows
 
 O Sobrevoo não traz nem baixa o `ffmpeg`; se ele faltar, diz o que instalar
 — no `fly`, antes de começar o voo.
+
+Quem quiser que o próprio Sobrevoo construa o mapa e o relevo (o
+`geodata build`, abaixo) precisa também do GDAL 3 ou mais novo, no `PATH`:
+
+```sh
+brew install gdal              # macOS
+sudo apt install gdal-bin      # Debian e Ubuntu
+```
+
+No Windows, instale pelo [OSGeo4W](https://trac.osgeo.org/osgeo4w/). Como o
+`ffmpeg`, o Sobrevoo não traz nem baixa o GDAL: o `geodata build` confere a
+presença dele antes de baixar qualquer coisa e, se faltar, diz o que
+instalar. Quem registra arquivos prontos não precisa dele.
 
 ```sh
 go install github.com/waliqueiroz/sobrevoo/cmd/sobrevoo@latest
@@ -79,11 +97,47 @@ altitude também funciona, com o que se perde descrito em
 
 ### 2. O mapa base e o relevo
 
-O Sobrevoo nunca embute nem baixa dados geográficos. Para desenhar o voo, ele
-precisa de dois arquivos que cubram a região do trajeto:
+O Sobrevoo nunca embute dados geográficos. Para desenhar o voo, ele precisa
+de dois arquivos que cubram a região do trajeto: o **mapa base**, a imagem
+que veste o relevo, e o **relevo**, a altitude do terreno ponto a ponto.
 
-- O **relevo** é a altitude do terreno, ponto a ponto — o que dá forma às
-  montanhas e aos vales do vídeo. Formato: **GeoTIFF** de uma banda, em
+O caminho mais curto é deixar o Sobrevoo construir os dois, a partir do
+próprio trajeto:
+
+```console
+$ sobrevoo geodata build pedalada.gpx --name sp
+Checking
+Cropping the elevation
+Searching for a scene
+Downloading map features
+Warping satellite imagery
+Composing the base map
+Registering
+Area: lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
+Style: hybrid
+Scene: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341 (2026-11-30, 3.2% cloud)
+Base map registered as "sp" (/home/voce/.sobrevoo/data/sp.mbtiles), covering lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
+Elevation registered as "sp-elevation" (/home/voce/.sobrevoo/data/sp-elevation.tif), covering lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
+```
+
+O `geodata build` é o único comando que acessa a rede, e só quando você o
+invoca: ele baixa a imagem de satélite Sentinel-2 mais limpa que cobre a
+área (a cena de menor nuvem, até 20% por padrão), as ruas, águas e nomes de
+lugares do OpenStreetMap e o relevo do Copernicus DEM GLO-30 — tudo dado
+aberto, com a atribuição gravada no arquivo —, constrói o mapa e o relevo
+com o GDAL e já os registra, como `sp` e `sp-elevation`, prontos para o
+voo. Os arquivos ficam em `~/.sobrevoo/data/`; o que foi baixado no caminho
+fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
+área não baixar tudo de novo. A área construída é a do trajeto expandida
+por uma margem (6 km por padrão, `--margin`), porque a câmera enxerga o
+entorno, não só o traçado. As opções de estilo e as demais flags estão na
+[referência do `geodata`](#geodata).
+
+Se preferir trazer os arquivos prontos — um mapa que você já tem, outra
+imagem, outro relevo —, os formatos aceitos são estes:
+
+- O **relevo** — o que dá forma às montanhas e aos vales do vídeo — é um
+  **GeoTIFF** de uma banda, em
   coordenadas geográficas (latitude e longitude, como o WGS84), sem
   compressão ou com compressão Deflate ou LZW, em metros ou pés. O
   [Copernicus DEM GLO-30](https://dataspace.copernicus.eu) e o SRTM, ambos
@@ -91,8 +145,8 @@ precisa de dois arquivos que cubram a região do trajeto:
   [OpenTopography](https://opentopography.org), já vêm assim. Se o seu
   arquivo estiver em outra projeção (UTM, por exemplo), o GDAL converte:
   `gdalwarp -t_srs EPSG:4326 -co COMPRESS=DEFLATE entrada.tif relevo.tif`.
-- O **mapa base** é a imagem que veste o relevo — ruas, imagem de satélite,
-  um mapa topográfico. Formato: **MBTiles de imagem**, com as peças em PNG,
+- O **mapa base** — ruas, imagem de satélite, um mapa topográfico — é um
+  **MBTiles de imagem**, com as peças em PNG,
   JPG ou WebP e a área coberta declarada nos metadados (`bounds`). Uma forma
   de gerar um é o algoritmo *Generate XYZ tiles (MBTiles)* do
   [QGIS](https://qgis.org), a partir de qualquer camada de mapa aberta nele;
@@ -113,7 +167,9 @@ Sobrevoo, cada um com um nome escolhido por você. Ele só guarda o caminho do
 arquivo e a área que ele cobre — o arquivo continua onde está e não pode ser
 movido depois (se for, remova o registro com `geodata remove` e registre o
 arquivo de novo). O registro fica em
-`~/.sobrevoo/registry.json`.
+`~/.sobrevoo/registry.json`. Quem construiu com o `geodata build` já tem os
+dois registrados e pode pular direto para a conferência; registrar na mão é
+para os arquivos trazidos prontos:
 
 ```console
 $ sobrevoo geodata register ~/mapas/sp-satelite.mbtiles --name sp-mapa
@@ -506,14 +562,19 @@ sobrevoo geodata clear --confirm
 sobrevoo geodata check <trajeto.gpx> [--base-map <nome>] [--elevation <nome>]
 sobrevoo geodata slice <plano.json> [--export <recorte.zip>] [--overwrite] [--base-map <nome>] [--elevation <nome>]
 sobrevoo geodata elevation --lat <graus> --lon <graus>
+sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map]
+              [--only both|base-map|elevation] [--labels places|none]
+              [--margin <km>] [--max-cloud <porcentagem>] [--force]
 ```
 
 - **`register`** registra um mapa base (MBTiles) ou um relevo (GeoTIFF) sob
   `--name` (obrigatória, única no registro). O tipo e a área vêm do conteúdo
   do arquivo.
-- **`list`** lista os registros, com o tipo e a área de cada um. Um registro
-  cujo arquivo foi movido ou apagado continua listado, marcado com
-  `(file not found)`, e deixa de ser usado pelos demais comandos.
+- **`list`** lista os registros, com o tipo e a área de cada um; um registro
+  construído pelo `build` mostra também, entre colchetes, de onde veio (a
+  cena de satélite e a data, por exemplo). Um registro cujo arquivo foi
+  movido ou apagado continua listado, marcado com `(file not found)`, e
+  deixa de ser usado pelos demais comandos.
 - **`remove`** remove um registro pelo nome. Nunca apaga o arquivo.
 - **`clear`** remove todos os registros de uma vez — nunca os arquivos. Sem
   `--confirm`, não remove nada e diz quantos registros seriam removidos; não
@@ -534,6 +595,31 @@ sobrevoo geodata elevation --lat <graus> --lon <graus>
 - **`elevation`** lê a elevação de uma coordenada (`--lat` de -90 a 90 e
   `--lon` de -180 a 180, ambas obrigatórias, em graus decimais), ou diz que o
   arquivo não tem valor para aquele ponto.
+- **`build`** constrói e registra o mapa base e o relevo da área em volta de
+  um trajeto, a partir de dados abertos — é o único comando que acessa a
+  rede, e exige o GDAL instalado (conferido antes de qualquer download).
+  `--name` é obrigatória: o mapa é registrado com esse nome e o relevo como
+  `<nome>-elevation`, em `~/.sobrevoo/data/`. `--style` escolhe o mapa:
+  `hybrid` (o padrão; imagem de satélite Sentinel-2 com ruas, águas e nomes
+  de lugares do OpenStreetMap desenhados por cima), `satellite` (só a
+  imagem) ou `map` (ruas sobre um relevo sombreado, sem imagem de
+  satélite). `--only` constrói só o mapa (`base-map`), só o relevo
+  (`elevation`) ou os dois (`both`, o padrão). `--labels none` omite os
+  nomes de lugares. `--margin` é a margem em quilômetros em volta da área
+  do trajeto (6 por padrão) e `--max-cloud`, a maior cobertura de nuvem que
+  a cena de satélite pode ter, em porcentagem (20 por padrão); a cena
+  escolhida é sempre a de menor nuvem que cobre a área — se nenhuma cobre
+  sozinha, duas complementares são combinadas, e se nem assim, o comando
+  recusa sem construir nada. Sem `--force`, um nome já registrado, uma
+  área já coberta pelos dados registrados ou um arquivo de destino já
+  existente em `~/.sobrevoo/data/` recusa a construção antes de baixar
+  qualquer coisa; com `--force`, os arquivos e registros do mesmo nome são
+  substituídos. Uma área de construção acima de 25.000 km² também é
+  recusada antes de baixar: diminua a margem ou divida o trajeto. O relevo
+  é construído e registrado primeiro: se o mapa falhar depois, o relevo
+  fica registrado e o erro diz isso. Avisos no resumo apontam uma cena com
+  nuvem acima de 10% ou uma área com poucas ruas mapeadas. Um trajeto que
+  cruza o meridiano de 180° não pode ser construído.
 
 ```console
 $ sobrevoo geodata list
@@ -695,7 +781,7 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `5` | arquivo de dado geográfico não encontrado | `geodata register` |
 | `6` | arquivo de dado geográfico ilegível | `geodata register` |
 | `7` | formato de dado geográfico não suportado | `geodata register` |
-| `8` | nome já em uso no registro | `geodata register` |
+| `8` | nome já em uso no registro | `geodata register`, `geodata build` |
 | `9` | nome não registrado | `geodata remove`, e `--base-map`/`--elevation` |
 | `10` | duração inválida | `plan`, `fly` |
 | `11` | taxa de quadros inválida | `plan`, `fly` |
@@ -745,6 +831,14 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `55` | bloco de sobreposição desconhecido | `render`, `fly` |
 | `56` | nome registrado como o outro tipo (um relevo pedido como mapa base, ou o contrário) | `--base-map`/`--elevation` |
 | `57` | `geodata clear` sem `--confirm` | `geodata clear` |
+| `58` | recorte guardado feito de outras fontes que as pedidas agora (uso interno do reaproveitamento) | `fly --keep` |
+| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 25.000 km²) | `geodata build` |
+| `60` | GDAL indisponível ou antigo demais | `geodata build` |
+| `61` | falha ao baixar os dados abertos | `geodata build` |
+| `62` | nenhuma cena de satélite cobre a área dentro da nuvem máxima | `geodata build` |
+| `63` | área já coberta pelos dados registrados, ou arquivo de destino já existente (use `--force` para construir mesmo assim) | `geodata build` |
+| `64` | construção interrompida | `geodata build` |
+| `65` | falha durante a construção | `geodata build` |
 
 ## Desenvolvimento
 

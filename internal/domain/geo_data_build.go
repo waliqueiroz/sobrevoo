@@ -1,0 +1,748 @@
+package domain
+
+//go:generate go run go.uber.org/mock/mockgen -destination mockdomain/scene_catalog.go -package mockdomain . SceneCatalog
+//go:generate go run go.uber.org/mock/mockgen -destination mockdomain/vector_source.go -package mockdomain . VectorSource
+//go:generate go run go.uber.org/mock/mockgen -destination mockdomain/raster_processor.go -package mockdomain . RasterProcessor
+//go:generate go run go.uber.org/mock/mockgen -destination mockdomain/base_map_composer.go -package mockdomain . BaseMapComposer
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+)
+
+// SceneCatalog finds satellite scenes that may cover an area. This is one of
+// the ports behind "geodata build", the one command that downloads open data
+// — and only when the user explicitly runs it; no other command reaches the
+// network. Concrete implementations live in internal/infra/outbound.
+type SceneCatalog interface {
+	// FindScenes returns the scenes intersecting area whose cloud cover is
+	// at most maxCloudPercent, in no promised order (SelectScenes decides
+	// which of them to use). A failure to reach the catalog, or to read its
+	// answer, is ErrGeoDataDownloadFailed.
+	FindScenes(ctx context.Context, area BoundingBox, maxCloudPercent float64) ([]SatelliteScene, error)
+}
+
+// VectorSource fetches the map features (roads, water, place names) of an
+// area, for drawing over satellite imagery or a hillshade. The features are
+// rendered by this tool itself — ready-made map tiles are never downloaded.
+// Concrete implementations live in internal/infra/outbound.
+type VectorSource interface {
+	// Features returns every feature of area the source knows. A failure to
+	// reach the source, or to read its answer, is ErrGeoDataDownloadFailed.
+	Features(ctx context.Context, area BoundingBox) ([]VectorFeature, error)
+}
+
+// RasterProcessor does the raster work of a build with an external tool the
+// user installs (GDAL), the same way VideoEncoder uses the user's ffmpeg:
+// the tool is detected at run time, and whoever never runs "geodata build"
+// never needs it. Concrete implementations live in internal/infra/outbound.
+//
+// Every method that writes a file publishes it whole or not at all: the
+// destination is only ever replaced by a complete file (a temporary file in
+// the same directory, renamed over it), so a failed or interrupted build
+// never leaves a truncated file where a registered source points.
+type RasterProcessor interface {
+	// Probe says whether the external tool is there and can do the work.
+	// When it cannot, the error is ErrRasterToolUnavailable, saying what is
+	// missing and how to install it. A build probes before downloading
+	// anything, so a missing tool is refused early.
+	Probe(ctx context.Context) (RasterToolInfo, error)
+
+	// WarpImagery downloads the imagery of scenes (mosaicking them when
+	// there are two) and warps it onto the Web Mercator canvas of area,
+	// writing a PNG to destination. The scenes come in preference order —
+	// SelectScenes returns the least cloudy first — and where two of them
+	// overlap, the earlier (less cloudy) one is what shows.
+	WarpImagery(ctx context.Context, scenes []SatelliteScene, area BoundingBox, destination string) error
+
+	// Hillshade shades the elevation file at elevationPath and warps the
+	// shading onto the Web Mercator canvas of area, writing a PNG to
+	// destination.
+	Hillshade(ctx context.Context, elevationPath string, area BoundingBox, destination string) error
+
+	// CropElevation downloads the elevation data covering area and writes it
+	// to destination as a geographic GeoTIFF the elevation reader accepts.
+	CropElevation(ctx context.Context, area BoundingBox, destination string) error
+}
+
+// BaseMapComposer draws the map features over a base image and writes the
+// result as a tiled base map file. Concrete implementations live in
+// internal/infra/outbound.
+type BaseMapComposer interface {
+	// Compose writes the base map described by request to
+	// request.Destination, publishing it whole or not at all, the same way
+	// RasterProcessor publishes its files.
+	Compose(ctx context.Context, request ComposeRequest) error
+}
+
+// BuildStyle is what the base map of a build looks like.
+type BuildStyle string
+
+const (
+	// BuildStyleHybrid is satellite imagery with roads, water and place
+	// names drawn over it.
+	BuildStyleHybrid BuildStyle = "hybrid"
+
+	// BuildStyleSatellite is satellite imagery alone, nothing drawn over it.
+	BuildStyleSatellite BuildStyle = "satellite"
+
+	// BuildStyleMap is a street map drawn over a shaded relief, without
+	// satellite imagery.
+	BuildStyleMap BuildStyle = "map"
+)
+
+// BuildTarget is which of the two files a build makes.
+type BuildTarget string
+
+const (
+	// BuildTargetBoth builds the base map and the elevation.
+	BuildTargetBoth BuildTarget = "both"
+
+	// BuildTargetBaseMap builds only the base map.
+	BuildTargetBaseMap BuildTarget = "base-map"
+
+	// BuildTargetElevation builds only the elevation.
+	BuildTargetElevation BuildTarget = "elevation"
+)
+
+// IncludesBaseMap reports whether the target builds the base map.
+func (t BuildTarget) IncludesBaseMap() bool {
+	return t == BuildTargetBoth || t == BuildTargetBaseMap
+}
+
+// IncludesElevation reports whether the target builds the elevation.
+func (t BuildTarget) IncludesElevation() bool {
+	return t == BuildTargetBoth || t == BuildTargetElevation
+}
+
+// LabelMode is whether place names are drawn on the base map.
+type LabelMode string
+
+const (
+	// LabelModePlaces draws the names of places.
+	LabelModePlaces LabelMode = "places"
+
+	// LabelModeNone draws no place names.
+	LabelModeNone LabelMode = "none"
+)
+
+// GeoDataBuildRequest asks for a base map and/or elevation covering a track,
+// built from open data and registered under Name (the base map) and
+// Name+"-elevation" (the elevation). Build it with NewGeoDataBuildRequest,
+// which checks every field.
+type GeoDataBuildRequest struct {
+	Name   string
+	Style  BuildStyle
+	Target BuildTarget
+	Labels LabelMode
+
+	// MarginMeters is how far beyond the track's own bounding box the built
+	// area reaches, on every side.
+	MarginMeters float64
+
+	// MaxCloudPercent is the most cloud cover a satellite scene may have to
+	// be used, from 0 to 100.
+	MaxCloudPercent float64
+
+	// Force replaces files and registry entries that are already there,
+	// instead of refusing when the name is used or the area is covered.
+	Force bool
+}
+
+// NewGeoDataBuildRequest checks a build request: the name must be usable as
+// a registry name and as a file name, the style, target and label mode must
+// be known ones, the margin must not be negative, and the cloud limit must
+// be a percentage. Every refusal is ErrInvalidBuildRequest, saying what is
+// wrong and what is accepted.
+func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, labels LabelMode, marginMeters, maxCloudPercent float64, force bool) (GeoDataBuildRequest, error) {
+	if strings.TrimSpace(name) == "" {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: the name must not be empty", ErrInvalidBuildRequest)
+	}
+	if name != strings.TrimSpace(name) || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: the name %q cannot be used as a file name; it must not contain path separators or surrounding spaces", ErrInvalidBuildRequest, name)
+	}
+	switch style {
+	case BuildStyleHybrid, BuildStyleSatellite, BuildStyleMap:
+	default:
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: unknown style %q, expected %q, %q or %q", ErrInvalidBuildRequest, style, BuildStyleHybrid, BuildStyleSatellite, BuildStyleMap)
+	}
+	switch target {
+	case BuildTargetBoth, BuildTargetBaseMap, BuildTargetElevation:
+	default:
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: unknown target %q, expected %q, %q or %q", ErrInvalidBuildRequest, target, BuildTargetBoth, BuildTargetBaseMap, BuildTargetElevation)
+	}
+	switch labels {
+	case LabelModePlaces, LabelModeNone:
+	default:
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: unknown labels %q, expected %q or %q", ErrInvalidBuildRequest, labels, LabelModePlaces, LabelModeNone)
+	}
+	if math.IsNaN(marginMeters) || math.IsInf(marginMeters, 0) || marginMeters < 0 {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: the margin %v m is not valid, it must be zero or more", ErrInvalidBuildRequest, marginMeters)
+	}
+	if math.IsNaN(maxCloudPercent) || math.IsInf(maxCloudPercent, 0) || maxCloudPercent < 0 || maxCloudPercent > 100 {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: the maximum cloud cover %v%% is not valid, it must be from 0 to 100", ErrInvalidBuildRequest, maxCloudPercent)
+	}
+
+	return GeoDataBuildRequest{
+		Name:            name,
+		Style:           style,
+		Target:          target,
+		Labels:          labels,
+		MarginMeters:    marginMeters,
+		MaxCloudPercent: maxCloudPercent,
+		Force:           force,
+	}, nil
+}
+
+// BaseMapName is the registry name of the built base map.
+func (r GeoDataBuildRequest) BaseMapName() string {
+	return r.Name
+}
+
+// ElevationName is the registry name of the built elevation.
+func (r GeoDataBuildRequest) ElevationName() string {
+	return r.Name + "-elevation"
+}
+
+// maxBuildAreaSquareKilometers is the largest area one build makes data
+// for. It is far past any real track — a 300 km ride with the default
+// margin is some 3,700 square kilometers of bounding box, a 1,000 km
+// straight corridor some 12,000 — and past what the sources can serve
+// anyway: a Sentinel-2 tile is about 110 by 110 km, so even the two-scene
+// mosaic the selection allows cannot cover much more, and the elevation
+// alone at this size is on the order of a hundred megabytes before
+// compression. What it refuses is the absurd: a margin or a track that
+// would download and tile a small country.
+const maxBuildAreaSquareKilometers = 25000
+
+// EnsureAreaWithinLimit refuses an area larger than a build makes data
+// for, with ErrInvalidBuildRequest, before anything is downloaded.
+func (r GeoDataBuildRequest) EnsureAreaWithinLimit(area BoundingBox) error {
+	width, height := area.Extent()
+	if width*height <= maxBuildAreaSquareKilometers {
+		return nil
+	}
+	return fmt.Errorf("%w: the area to build is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; use a smaller --margin or split the track",
+		ErrInvalidBuildRequest, width*height, width, height, maxBuildAreaSquareKilometers)
+}
+
+// EnsureNoConflicts refuses a build that would step on what is already
+// registered, unless the request forces it: a name the build would register
+// that is already used (ErrDataSourceNameAlreadyUsed), or an available
+// source of a requested type that already covers the whole area
+// (ErrGeoDataAlreadyCovered). registered is every registry entry — a name
+// is used even when its file is gone — and available is the subset whose
+// file is still there, the only ones that can cover anything. Names and
+// types the target does not build are not checked.
+func (r GeoDataBuildRequest) EnsureNoConflicts(area BoundingBox, registered, available []GeoDataSource) error {
+	if r.Force {
+		return nil
+	}
+
+	names := make([]string, 0, 2)
+	if r.Target.IncludesBaseMap() {
+		names = append(names, r.BaseMapName())
+	}
+	if r.Target.IncludesElevation() {
+		names = append(names, r.ElevationName())
+	}
+	for _, name := range names {
+		for _, source := range registered {
+			if source.Name == name {
+				return fmt.Errorf("%w: %q is already registered; choose another name or re-run with --force to replace it", ErrDataSourceNameAlreadyUsed, name)
+			}
+		}
+	}
+
+	for _, source := range available {
+		wanted := (source.Type == DataTypeBaseMap && r.Target.IncludesBaseMap()) ||
+			(source.Type == DataTypeElevation && r.Target.IncludesElevation())
+		if wanted && source.BoundingBox.ContainsBox(area) {
+			return fmt.Errorf("%w: %q already covers this area; re-run with --force to build it anyway", ErrGeoDataAlreadyCovered, source.Name)
+		}
+	}
+
+	return nil
+}
+
+// EnsureDestinationsFree refuses a build whose destination files are
+// already there, unless the request forces it: existing holds the
+// destination paths of the requested target that are already on disk — a
+// file an earlier build left behind after its registry entry was removed,
+// say, which no name or coverage check can see. Without --force it is
+// never overwritten in silence (ErrGeoDataAlreadyCovered, the refusal of
+// FR-009); with --force, replacing it is exactly what was asked.
+func (r GeoDataBuildRequest) EnsureDestinationsFree(existing []string) error {
+	if r.Force || len(existing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the file %q already exists; choose another name or re-run with --force to replace it",
+		ErrGeoDataAlreadyCovered, existing[0])
+}
+
+// BaseMapAttribution is the credit line the built base map carries, for what
+// its style is made of: the satellite scenes (with their years), the map
+// features, and — for the map style — the elevation the relief is shaded
+// from.
+func (r GeoDataBuildRequest) BaseMapAttribution(scenes []SatelliteScene) string {
+	var parts []string
+	if r.Style != BuildStyleMap && len(scenes) > 0 {
+		parts = append(parts, "Contains modified Copernicus Sentinel data "+sceneYears(scenes))
+	}
+	if r.Style != BuildStyleSatellite {
+		parts = append(parts, "© OpenStreetMap contributors")
+	}
+	if r.Style == BuildStyleMap {
+		parts = append(parts, elevationAttribution)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// BaseMapOrigin is the provenance recorded on the registered base map: what
+// it was built from, in the words "geodata list" shows.
+func (r GeoDataBuildRequest) BaseMapOrigin(scenes []SatelliteScene) string {
+	switch r.Style {
+	case BuildStyleMap:
+		return "built by geodata build: OpenStreetMap + Copernicus DEM GLO-30 hillshade (map)"
+	case BuildStyleSatellite:
+		return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " (satellite)"
+	default:
+		return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " + OpenStreetMap (hybrid)"
+	}
+}
+
+// ElevationOrigin is the provenance recorded on the registered elevation.
+func (r GeoDataBuildRequest) ElevationOrigin() string {
+	return "built by geodata build: " + elevationAttribution
+}
+
+// elevationAttribution credits the elevation data a build downloads.
+const elevationAttribution = "Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus"
+
+// sceneList names the scenes with their dates: "S2A_... 2026-11-30", or two
+// of them separated by a comma when the imagery is a mosaic.
+func sceneList(scenes []SatelliteScene) string {
+	named := make([]string, len(scenes))
+	for i, scene := range scenes {
+		named[i] = scene.ID + " " + scene.Date.Format("2006-01-02")
+	}
+	return strings.Join(named, ", ")
+}
+
+// sceneYears is the distinct years of the scenes, in order: "2026", or
+// "2025, 2026" for a mosaic across a new year.
+func sceneYears(scenes []SatelliteScene) string {
+	var years []string
+	seen := make(map[int]bool)
+	for _, scene := range scenes {
+		if year := scene.Date.Year(); !seen[year] {
+			seen[year] = true
+			years = append(years, fmt.Sprintf("%d", year))
+		}
+	}
+	sort.Strings(years)
+	return strings.Join(years, ", ")
+}
+
+// SatelliteScene is one satellite scene a catalog offered: its identity, when it was
+// taken, how cloudy it is, where its imagery is, and the area it covers.
+type SatelliteScene struct {
+	ID                string
+	Date              time.Time
+	CloudCoverPercent float64
+	ImageURL          string
+
+	// Footprint is the bounding box of the scene: a quick pre-filter for
+	// coverage, never the coverage itself — a scene is a rotated strip, so
+	// the corners of its box can hold no imagery at all.
+	Footprint BoundingBox
+
+	// Outline is the actual footprint of the scene, the polygon (or
+	// polygons) its imagery really covers. Empty when the catalog gave no
+	// geometry; then the Footprint box itself stands for the outline.
+	Outline []FootprintPolygon
+}
+
+// FootprintPolygon is one polygon of a scene footprint: the ring of its
+// outer edge and the rings of any holes in it. A ring is a list of
+// coordinates, closed back on itself or not — the last point joins the
+// first either way.
+type FootprintPolygon struct {
+	Outer []Coordinate
+	Holes [][]Coordinate
+}
+
+// SelectScenes chooses the scenes to build the imagery of area from: the
+// least cloudy one whose footprint covers the whole area; failing that, two
+// complementary ones whose footprints together cover it, preferring the
+// least cloudy scenes; failing that, nil — the caller reports
+// ErrNoSceneFound. The given slice is left as it was.
+//
+// Coverage is judged on the outline of each scene, not on its bounding
+// box: the box only pre-filters, and a scene whose box contains the area
+// but whose rotated strip misses a corner of it does not cover it.
+func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
+	ordered := make([]SatelliteScene, len(scenes))
+	copy(ordered, scenes)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].CloudCoverPercent != ordered[j].CloudCoverPercent {
+			return ordered[i].CloudCoverPercent < ordered[j].CloudCoverPercent
+		}
+		return ordered[i].ID < ordered[j].ID
+	})
+
+	// An area crossing the antimeridian has no plain outline test — the
+	// build refuses such an area before selecting scenes — so only the
+	// bounding boxes speak there.
+	if area.CrossesAntimeridian {
+		for _, scene := range ordered {
+			if scene.Footprint.ContainsBox(area) {
+				return []SatelliteScene{scene}
+			}
+		}
+		return nil
+	}
+
+	// grids caches, per scene, which points of the coverage grid its
+	// outline holds, so the pair search does not test the same outline
+	// against the same points again and again.
+	grids := make([][]bool, len(ordered))
+	gridOf := func(i int) []bool {
+		if grids[i] == nil {
+			grids[i] = ordered[i].coverageGrid(area)
+		}
+		return grids[i]
+	}
+
+	for i, scene := range ordered {
+		if scene.Footprint.ContainsBox(area) && allCovered(gridOf(i)) {
+			return []SatelliteScene{scene}
+		}
+	}
+	for i := 0; i < len(ordered); i++ {
+		for j := i + 1; j < len(ordered); j++ {
+			if !togetherCover(ordered[i].Footprint, ordered[j].Footprint, area) {
+				continue
+			}
+			if togetherCoverGrid(gridOf(i), gridOf(j)) {
+				return []SatelliteScene{ordered[i], ordered[j]}
+			}
+		}
+	}
+	return nil
+}
+
+// coverageGridIntervals is how many steps the coverage grid of an area is
+// cut into, on each axis: every grid point, the corners and edges of the
+// area included, has to fall inside the outline for the scene to cover the
+// area. The step is fine enough that a footprint edge crossing the area
+// leaves grid points outside — a gap narrower than one step of the grid
+// (under a hundred meters on a typical build area) is the most that can
+// slip through, at the very edge of the imagery.
+const coverageGridIntervals = 128
+
+// coverageGrid says, for each point of the grid over area, whether the
+// outline of the scene holds it.
+func (s SatelliteScene) coverageGrid(area BoundingBox) []bool {
+	points := coverageGridIntervals + 1
+	grid := make([]bool, points*points)
+	for row := 0; row < points; row++ {
+		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/coverageGridIntervals
+		for column := 0; column < points; column++ {
+			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/coverageGridIntervals
+			grid[row*points+column] = s.coversPoint(latitude, longitude)
+		}
+	}
+	return grid
+}
+
+// coversPoint reports whether the outline of the scene holds the point,
+// boundary included. A scene without an outline is held to its bounding
+// box.
+func (s SatelliteScene) coversPoint(latitude, longitude float64) bool {
+	if len(s.Outline) == 0 {
+		return s.Footprint.Contains(latitude, longitude)
+	}
+	for _, polygon := range s.Outline {
+		if !ringContains(polygon.Outer, latitude, longitude) {
+			continue
+		}
+		inHole := false
+		for _, hole := range polygon.Holes {
+			if ringContains(hole, latitude, longitude) {
+				inHole = true
+				break
+			}
+		}
+		if !inHole {
+			return true
+		}
+	}
+	return false
+}
+
+// ringContains reports whether the ring holds the point, boundary
+// included: a point on an edge is in, any other is counted by the ray
+// cast east from it.
+func ringContains(ring []Coordinate, latitude, longitude float64) bool {
+	if len(ring) < 3 {
+		return false
+	}
+	inside := false
+	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
+		from, to := ring[j], ring[i]
+		if onSegment(from, to, latitude, longitude) {
+			return true
+		}
+		if (from.Latitude > latitude) != (to.Latitude > latitude) {
+			crossing := from.Longitude +
+				(latitude-from.Latitude)/(to.Latitude-from.Latitude)*(to.Longitude-from.Longitude)
+			if longitude < crossing {
+				inside = !inside
+			}
+		}
+	}
+	return inside
+}
+
+// onSegment reports whether the point lies on the segment from–to, within
+// a hair of it: coordinates off a catalog carry a few decimal places, so
+// the tolerance only has to absorb their rounding.
+func onSegment(from, to Coordinate, latitude, longitude float64) bool {
+	const tolerance = 1e-9 // degrees, about a tenth of a millimeter
+	cross := (longitude-from.Longitude)*(to.Latitude-from.Latitude) -
+		(latitude-from.Latitude)*(to.Longitude-from.Longitude)
+	length := math.Hypot(to.Longitude-from.Longitude, to.Latitude-from.Latitude)
+	if length == 0 || math.Abs(cross)/length > tolerance {
+		return false
+	}
+	return latitude >= math.Min(from.Latitude, to.Latitude)-tolerance &&
+		latitude <= math.Max(from.Latitude, to.Latitude)+tolerance &&
+		longitude >= math.Min(from.Longitude, to.Longitude)-tolerance &&
+		longitude <= math.Max(from.Longitude, to.Longitude)+tolerance
+}
+
+// allCovered reports whether every point of the grid is covered.
+func allCovered(grid []bool) bool {
+	for _, covered := range grid {
+		if !covered {
+			return false
+		}
+	}
+	return true
+}
+
+// togetherCoverGrid reports whether every point of the grid is covered by
+// at least one of the two grids.
+func togetherCoverGrid(first, second []bool) bool {
+	for i := range first {
+		if !first[i] && !second[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// togetherCover reports whether two footprints together cover area. The
+// area is cut by every edge of the two footprints, and each resulting cell
+// has to fall inside one of them — checking only corners would miss a gap
+// in the middle.
+func togetherCover(first, second, area BoundingBox) bool {
+	if area.CrossesAntimeridian || first.CrossesAntimeridian || second.CrossesAntimeridian {
+		return false
+	}
+
+	latitudes := []float64{area.MinLatitude, area.MaxLatitude}
+	longitudes := []float64{area.MinLongitude, area.MaxLongitude}
+	for _, footprint := range []BoundingBox{first, second} {
+		latitudes = append(latitudes,
+			clampBetween(footprint.MinLatitude, area.MinLatitude, area.MaxLatitude),
+			clampBetween(footprint.MaxLatitude, area.MinLatitude, area.MaxLatitude))
+		longitudes = append(longitudes,
+			clampBetween(footprint.MinLongitude, area.MinLongitude, area.MaxLongitude),
+			clampBetween(footprint.MaxLongitude, area.MinLongitude, area.MaxLongitude))
+	}
+	latitudes, longitudes = sortedUnique(latitudes), sortedUnique(longitudes)
+
+	if len(latitudes) < 2 || len(longitudes) < 2 {
+		// a degenerate area (a point, or a line along a parallel or a
+		// meridian) has no cell to test; its middle stands for it
+		latitude := (area.MinLatitude + area.MaxLatitude) / 2
+		longitude := (area.MinLongitude + area.MaxLongitude) / 2
+		return first.Contains(latitude, longitude) || second.Contains(latitude, longitude)
+	}
+	for i := 0; i+1 < len(latitudes); i++ {
+		for j := 0; j+1 < len(longitudes); j++ {
+			latitude := (latitudes[i] + latitudes[i+1]) / 2
+			longitude := (longitudes[j] + longitudes[j+1]) / 2
+			if !first.Contains(latitude, longitude) && !second.Contains(latitude, longitude) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// FeatureKind is what a map feature is.
+type FeatureKind string
+
+const (
+	// FeatureKindRoad is a way traffic or people travel on; its Class is the
+	// road class (motorway, primary, residential, path, ...).
+	FeatureKindRoad FeatureKind = "road"
+
+	// FeatureKindWater is a river, stream or body of water; its Class says
+	// which.
+	FeatureKindWater FeatureKind = "water"
+
+	// FeatureKindPlace is a named place; its Class is the kind of place
+	// (city, town, village, ...) and its Name is what the label shows.
+	FeatureKindPlace FeatureKind = "place"
+)
+
+// VectorFeature is one map feature to draw: a polyline of Points (a single
+// point for a place), closed back on itself when Closed.
+type VectorFeature struct {
+	Kind   FeatureKind
+	Class  string
+	Name   string
+	Points []Coordinate
+	Closed bool
+}
+
+// RasterToolInfo says which external raster tool a build uses.
+type RasterToolInfo struct {
+	Name    string
+	Version string
+}
+
+// String is the tool as progress and summaries show it: GDAL 3.11.3.
+func (i RasterToolInfo) String() string {
+	if i.Version == "" {
+		return i.Name
+	}
+	return i.Name + " " + i.Version
+}
+
+// ComposeRequest asks for a base map: the features drawn over the base image
+// at BaseImagePath (satellite imagery or a hillshade, already warped onto
+// the canvas of Area), in the given style, written to Destination under
+// Name, carrying Attribution as its credit line.
+type ComposeRequest struct {
+	BaseImagePath string
+	Area          BoundingBox
+	Style         BuildStyle
+	Labels        LabelMode
+	Features      []VectorFeature
+	Destination   string
+	Name          string
+	Attribution   string
+}
+
+// BuildStage is one step of a build, in the words progress shows.
+type BuildStage string
+
+const (
+	BuildStageChecking                BuildStage = "checking"
+	BuildStageSearchingForScene       BuildStage = "searching for a scene"
+	BuildStageDownloadingMapFeatures  BuildStage = "downloading map features"
+	BuildStageWarpingSatelliteImagery BuildStage = "warping satellite imagery"
+	BuildStageComposingBaseMap        BuildStage = "composing the base map"
+	BuildStageCroppingElevation       BuildStage = "cropping the elevation"
+	BuildStageRegistering             BuildStage = "registering"
+)
+
+// GeoDataBuildProgress says which step of a build is starting, with a detail
+// worth showing next to it (the tool found, the scene chosen, the name being
+// registered) when there is one.
+type GeoDataBuildProgress struct {
+	Stage  BuildStage
+	Detail string
+}
+
+// GeoDataBuildSummary says what a build made: the area, the style, the
+// scenes the imagery came from (none for the map style), the registered
+// sources — each only when the target asked for it and it finished, which
+// on a partial failure is how the caller knows what stayed registered — and
+// anything worth warning about in what was built.
+type GeoDataBuildSummary struct {
+	Area  BoundingBox
+	Style BuildStyle
+
+	Scenes []SatelliteScene
+
+	BaseMap    GeoDataSource
+	HasBaseMap bool
+
+	Elevation    GeoDataSource
+	HasElevation bool
+
+	Warnings []string
+}
+
+// BuildWarnings is what is worth warning about in a finished build: a scene
+// cloudier than a tenth of its area, and map features so sparse the area is
+// probably barely mapped. The satellite style draws no features, so it is
+// never warned about them.
+func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorFeature) []string {
+	var warnings []string
+	for _, scene := range scenes {
+		if scene.CloudCoverPercent > 10 {
+			warnings = append(warnings, fmt.Sprintf("scene %s has %.1f%% cloud cover", scene.ID, scene.CloudCoverPercent))
+		}
+	}
+	if style != BuildStyleSatellite {
+		roads := 0
+		for _, feature := range features {
+			if feature.Kind == FeatureKindRoad {
+				roads++
+			}
+		}
+		if roads < 20 {
+			warnings = append(warnings, fmt.Sprintf("only %d roads found in the area; OpenStreetMap coverage there may be sparse", roads))
+		}
+	}
+	return warnings
+}
+
+// Expanded is b grown by marginMeters on every side: the area a build makes
+// data for, around a track. A box crossing the antimeridian, an expansion
+// that would cross it or reach a pole, and a margin that is not a finite
+// number of meters of zero or more are refused with ErrInvalidBuildRequest:
+// the build works on one plain rectangle of the map, and says so instead of
+// producing a wrong one.
+func (b BoundingBox) Expanded(marginMeters float64) (BoundingBox, error) {
+	if math.IsNaN(marginMeters) || math.IsInf(marginMeters, 0) || marginMeters < 0 {
+		return BoundingBox{}, fmt.Errorf("%w: the margin %v m is not valid, it must be zero or more", ErrInvalidBuildRequest, marginMeters)
+	}
+	if b.CrossesAntimeridian {
+		return BoundingBox{}, fmt.Errorf("%w: the track crosses the antimeridian, which geodata build does not support", ErrInvalidBuildRequest)
+	}
+
+	latitudeMargin := marginMeters / MetersPerDegree
+	expanded := BoundingBox{
+		MinLatitude:  b.MinLatitude - latitudeMargin,
+		MaxLatitude:  b.MaxLatitude + latitudeMargin,
+		MinLongitude: b.MinLongitude,
+		MaxLongitude: b.MaxLongitude,
+	}
+	if expanded.MinLatitude < -90 || expanded.MaxLatitude > 90 {
+		return BoundingBox{}, fmt.Errorf("%w: the area expanded by %v m would reach a pole, which geodata build does not support", ErrInvalidBuildRequest, marginMeters)
+	}
+
+	// A degree of longitude is shorter away from the equator; the middle
+	// latitude of the box is where the margin is measured.
+	middleLatitude := (b.MinLatitude + b.MaxLatitude) / 2
+	longitudeMargin := marginMeters / (MetersPerDegree * math.Cos(middleLatitude*math.Pi/180))
+	expanded.MinLongitude -= longitudeMargin
+	expanded.MaxLongitude += longitudeMargin
+	if expanded.MinLongitude < -180 || expanded.MaxLongitude > 180 {
+		return BoundingBox{}, fmt.Errorf("%w: the area expanded by %v m would cross the antimeridian, which geodata build does not support", ErrInvalidBuildRequest, marginMeters)
+	}
+
+	return expanded, nil
+}

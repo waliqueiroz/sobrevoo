@@ -16,9 +16,13 @@ import (
 )
 
 // registryFileName is the geo data registry's file name inside the
-// directory returned by os.UserHomeDir() (research.md item 5).
+// directory returned by os.UserHomeDir() (research.md item 5). The data and
+// cache directories of "geodata build" (018-geo-data-build) live beside it,
+// under the same directory.
 const registryDir = ".sobrevoo"
 const registryFileName = "registry.json"
+const dataDirName = "data"
+const cacheDirName = "cache"
 
 // Level is a low/medium/high choice, as the configuration expresses it. It
 // belongs to this package, not to the domain: the composition root maps it
@@ -142,6 +146,43 @@ type VideoDefaults struct {
 	Quality Level
 }
 
+// BuildStyle is the style of base map "geodata build" makes when the user
+// does not choose one (018-geo-data-build): satellite imagery with streets
+// and place names drawn over it (hybrid), the imagery alone (satellite), or
+// streets over a shaded relief (map). It belongs to this package, not to
+// the domain: the composition root maps it to domain.BuildStyle where it is
+// needed.
+type BuildStyle string
+
+const (
+	BuildStyleHybrid    BuildStyle = "hybrid"
+	BuildStyleSatellite BuildStyle = "satellite"
+	BuildStyleMap       BuildStyle = "map"
+)
+
+// LabelMode is whether "geodata build" draws place names on the base map it
+// makes (018-geo-data-build). It belongs to this package, not to the
+// domain: the composition root maps it to domain.LabelMode where it is
+// needed.
+type LabelMode string
+
+const (
+	LabelModePlaces LabelMode = "places"
+	LabelModeNone   LabelMode = "none"
+)
+
+// BuildDefaults is what "geodata build" builds when the user does not choose
+// otherwise (018-geo-data-build): a hybrid base map with place names, over
+// the track's area expanded by MarginKilometers on every side, from a
+// satellite scene with at most MaxCloudPercent of cloud cover. The
+// composition root maps Style and Labels to the domain's own types.
+type BuildDefaults struct {
+	Style            BuildStyle
+	Labels           LabelMode
+	MarginKilometers float64
+	MaxCloudPercent  float64
+}
+
 // verticalFOVDegrees is the vertical field of view of the camera: the camera
 // plan frames its overview with it, the slice chooses its level of detail by it
 // and drawing projects with it.
@@ -184,6 +225,19 @@ type Config struct {
 	// configuration-directory convention (research.md item 5).
 	RegistryPath string
 
+	// DataDirectory is where "geodata build" writes the files it builds and
+	// registers (~/.sobrevoo/data), and CacheDirectory where it keeps what
+	// it downloads on the way (~/.sobrevoo/cache), so building again over
+	// the same area does not download the same data twice
+	// (018-geo-data-build). Neither is created here: the adapters that
+	// write into them create them when first needed.
+	DataDirectory  string
+	CacheDirectory string
+
+	// BuildDefaults is what "geodata build" builds when the user chooses
+	// nothing.
+	BuildDefaults BuildDefaults
+
 	// CameraTuning holds the constants of camera planning.
 	CameraTuning CameraTuning
 
@@ -222,6 +276,9 @@ func Load() (Config, error) {
 		MaxPlausibleSpeedKmh: 130,
 		DefaultLevel:         LevelMedium,
 		RegistryPath:         filepath.Join(home, registryDir, registryFileName),
+		DataDirectory:        filepath.Join(home, registryDir, dataDirName),
+		CacheDirectory:       filepath.Join(home, registryDir, cacheDirName),
+		BuildDefaults:        BuildDefaults{Style: BuildStyleHybrid, Labels: LabelModePlaces, MarginKilometers: 6, MaxCloudPercent: 20},
 		CameraTuning:         cameraTuning(),
 		SliceTuning:          sliceTuning(),
 		PlanDefaults:         PlanDefaults{FrameRate: 30, Distance: LevelMedium, Tilt: LevelMedium, AspectWidth: 9, AspectHeight: 16},

@@ -140,6 +140,28 @@ func domainOverlayConfig(d config.RenderDefaults) (domain.OverlayConfig, error) 
 	return domain.NewOverlayConfig(d.OverlaysEnabled, blocks)
 }
 
+// domainBuildStyle is the style of base map "geodata build" makes when the
+// user chooses none (018-geo-data-build).
+func domainBuildStyle(style config.BuildStyle) domain.BuildStyle {
+	switch style {
+	case config.BuildStyleSatellite:
+		return domain.BuildStyleSatellite
+	case config.BuildStyleMap:
+		return domain.BuildStyleMap
+	default:
+		return domain.BuildStyleHybrid
+	}
+}
+
+// domainLabelMode is whether "geodata build" draws place names on the base
+// map it makes when the user chooses nothing (018-geo-data-build).
+func domainLabelMode(labels config.LabelMode) domain.LabelMode {
+	if labels == config.LabelModeNone {
+		return domain.LabelModeNone
+	}
+	return domain.LabelModePlaces
+}
+
 // domainVideoQuality is the quality of the video the user gets when they choose
 // none.
 func domainVideoQuality(level config.Level) domain.VideoQuality {

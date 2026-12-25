@@ -247,3 +247,48 @@ func Test_domainVideoQuality(t *testing.T) {
 		assert.Equal(t, domain.VideoQualityMedium, domainVideoQuality(cfg.VideoDefaults.Quality))
 	})
 }
+
+func Test_domainBuildStyle(t *testing.T) {
+	t.Run("should map each configuration style to the domain style", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.BuildStyleHybrid, domainBuildStyle(config.BuildStyleHybrid))
+		assert.Equal(t, domain.BuildStyleSatellite, domainBuildStyle(config.BuildStyleSatellite))
+		assert.Equal(t, domain.BuildStyleMap, domainBuildStyle(config.BuildStyleMap))
+	})
+
+	t.Run("should fall back to hybrid for an unknown style", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.BuildStyleHybrid, domainBuildStyle(config.BuildStyle("nonsense")))
+	})
+
+	t.Run("should map the default of the configuration to hybrid", func(t *testing.T) {
+		// given
+		cfg, err := config.Load()
+		require.NoError(t, err)
+
+		// when / then
+		assert.Equal(t, domain.BuildStyleHybrid, domainBuildStyle(cfg.BuildDefaults.Style))
+	})
+}
+
+func Test_domainLabelMode(t *testing.T) {
+	t.Run("should map each configuration label mode to the domain label mode", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.LabelModePlaces, domainLabelMode(config.LabelModePlaces))
+		assert.Equal(t, domain.LabelModeNone, domainLabelMode(config.LabelModeNone))
+	})
+
+	t.Run("should fall back to places for an unknown label mode", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.LabelModePlaces, domainLabelMode(config.LabelMode("nonsense")))
+	})
+
+	t.Run("should map the default of the configuration to places", func(t *testing.T) {
+		// given
+		cfg, err := config.Load()
+		require.NoError(t, err)
+
+		// when / then
+		assert.Equal(t, domain.LabelModePlaces, domainLabelMode(cfg.BuildDefaults.Labels))
+	})
+}
