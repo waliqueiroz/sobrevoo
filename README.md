@@ -423,16 +423,17 @@ tiver GPS no EXIF, o ícone fica na coordenada dela; sem GPS, o relógio do
 GPX diz onde você estava. Foto fora do horário da atividade, ou sem hora
 no EXIF, fica de fora com um aviso — nunca entra em silêncio nem num lugar
 inventado. No modo `overlay`, se muitas fotos se atropelam perto do fim
-do voo e o cartão de alguma não couber, ela também fica de fora com
-aviso (use `--photo-mode pause` ou um `--photo-duration` menor para
-mostrá-la). JPEG e PNG são aceitos; HEIC, não.
+do voo e o cartão de alguma não couber — ou couber só um piscar de
+poucos quadros —, ela também fica de fora com aviso (use
+`--photo-mode pause` ou um `--photo-duration` menor para mostrá-la).
+JPEG e PNG são aceitos; HEIC, não.
 
 | Flag | Valores | Padrão | O que faz |
 |---|---|---|---|
 | `--photos` | diretório ou arquivo (repetível) | — | Fotos do trajeto, casadas pela hora do EXIF |
 | `--photo-mode` | `overlay`, `pause` | `overlay` | `overlay`: o cartão aparece sobre o voo em movimento; `pause`: o voo congela em cada foto enquanto o cartão está na tela (o vídeo fica mais longo) |
 | `--photo-duration` | segundos | `1.6` (overlay), `2` (pause) | Quanto tempo cada cartão fica na tela |
-| `--photo-time-shift` | duração com sinal, ex. `+1h`, `--photo-time-shift=-90s` | `0` | Correção para relógio de câmera fora da hora: somada à hora de todas as fotos antes de casar com o trajeto |
+| `--photo-time-shift` | duração com sinal, ex. `+1h`, `--photo-time-shift=-90s` | `0` | Correção para relógio de câmera fora da hora: somada antes de casar com o trajeto somente às fotos sem offset gravado e sem carimbo de hora GPS (essas já têm hora absoluta e ficam intactas) |
 
 As mesmas flags valem em `render frame` e `render all`. O `video` não
 precisa delas: os quadros desenhados dizem quantos o conjunto tem, então

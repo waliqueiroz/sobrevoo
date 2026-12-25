@@ -47,7 +47,7 @@ func Test_photoService_Load(t *testing.T) {
 		require.Len(t, warnings, 1)
 	})
 
-	t.Run("should shift every photo instant by the configured correction before placing", func(t *testing.T) {
+	t.Run("should shift an unanchored photo instant by the configured correction before placing", func(t *testing.T) {
 		// given: a photo taken 30 seconds before the activity by a
 		// camera clock one minute behind
 		reader := mockdomain.NewMockPhotoReader(gomock.NewController(t))

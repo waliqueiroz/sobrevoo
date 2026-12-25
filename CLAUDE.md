@@ -191,12 +191,16 @@ por foto, inserindo quadros na linha do tempo de saída
 pausa reaproveitam a imagem base desenhada uma vez (`Scene.RenderBase` +
 `Scene.WithCard`, só o cartão é composto por quadro), pixel-idênticos ao
 desenho quadro a quadro — provado por teste. Sem linha ligando ícone ao
-cartão. `--photo-time-shift` corrige um relógio de câmera fora da hora
-(somado a todas as fotos antes do casamento); sem `OffsetTimeOriginal`
-utilizável, o carimbo GPS em UTC manda sobre a hora de parede local.
+cartão. `--photo-time-shift` corrige um relógio de câmera fora da hora,
+somado em `domain.PlacePhotos` somente às fotos cuja hora veio da hora
+de parede local (`Photo.TimeSource`); hora ancorada pelo
+`OffsetTimeOriginal` ou pelo carimbo GPS em UTC já é absoluta e fica
+intacta. Sem offset utilizável, o carimbo GPS manda sobre a hora de
+parede local.
 Foto fora do horário da atividade ou sem hora EXIF fica de fora
 com aviso, nunca em silêncio; no `overlay`, a foto cujo cartão a fila
-empurra para além do fim também fica de fora com aviso (sugerindo
+empurra para além do fim — ou deixa menos que os fades e um quadro em
+opacidade total — também fica de fora com aviso (sugerindo
 `pause` ou duração menor), fora da contagem de posicionadas, e o cartão
 do fim é puxado de volta para caber inteiro sem sobrepor o anterior. Para casar pelo relógio, o plano passou a
 guardar o instante absoluto de início da atividade (`ActivityStart`;

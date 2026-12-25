@@ -1,6 +1,6 @@
 # Especificação de Funcionalidade: Fotos no Trajeto
 
-**Branch da Funcionalidade**: `019-track-photos`
+**Branch da Funcionalidade**: `020-track-photos`
 
 **Criado em**: 2026-12-25
 
@@ -348,8 +348,14 @@ sem `--photos`.
   utilizável — inclusive sem `DateTimeOriginal`; senão a hora de parede
   no fuso horário local da máquina. `--photo-time-shift` (duração com
   sinal, ex. `+1h`, `--photo-time-shift=-90s`; padrão zero) DEVE ser
-  somado à hora resolvida de todas as fotos antes do casamento com o
-  trajeto, nos comandos que aceitam `--photos`; sem `--photos` é erro de
+  somado, antes do casamento com o trajeto, somente à hora resolvida
+  pela hora de parede local — a única que um relógio de câmera fora da
+  hora pode ter envenenado. A hora ancorada pelo `OffsetTimeOriginal` e
+  a do carimbo GPS já são absolutas e DEVEM ficar intactas, mesmo numa
+  pasta mista. A origem da hora de cada foto (`TimeSource`) é registrada
+  na leitura e a regra de aplicar o shift vive no domínio
+  (`PlacePhotos`), não no serviço de aplicação. Nos comandos que
+  aceitam `--photos`; sem `--photos` é erro de
   uso, e valor inválido é `ErrInvalidPhotoOptions` (código 67). O shift
   faz parte da identidade do conjunto de quadros. Nenhuma outra pista
   (nome do arquivo, data do arquivo, ordem na pasta) pode posicionar uma
@@ -418,8 +424,11 @@ sem `--photos`.
   com a duração inteira, atrasado em relação ao instante da foto. Um
   cartão que passaria do fim do vídeo é puxado de volta para caber
   inteiro, sem passar por cima do cartão anterior; o que a fila deixar
-  só em parte no fim é cortado pelo fim dele; e a foto para a qual a
-  fila não deixar quadro nenhum DEVE ser descartada com aviso que nomeia
+  só em parte no fim é cortado pelo fim dele, desde que sobre pelo menos
+  o fade de entrada, um quadro em opacidade total e o fade de saída
+  (ou o cartão inteiro, se ele for mais curto que isso) — menos que
+  isso é um piscar em opacidade total, não uma exibição; e a foto para
+  a qual a fila não deixar esse mínimo DEVE ser descartada com aviso que nomeia
   o arquivo e sugere `--photo-mode pause` ou um `--photo-duration`
   menor, sem ser contada como posicionada nem ganhar pino. O modo
   `overlay` nunca alonga o vídeo. Nos extremos, um cartão cujo centro

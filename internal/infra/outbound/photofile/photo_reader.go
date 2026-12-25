@@ -188,7 +188,7 @@ func readPhoto(file collectedFile) (domain.Photo, *domain.PhotoWarning, error) {
 		return skip(fmt.Sprintf("cannot decode as %s (%v); skipped", decodeAs, err))
 	}
 
-	takenAt, ok := meta.captureTime()
+	takenAt, timeSource, ok := meta.captureTime()
 	if !ok {
 		if isPNG && !hasEXIF {
 			return skip("PNG without an EXIF capture time (no eXIf chunk); skipped")
@@ -199,6 +199,7 @@ func readPhoto(file collectedFile) (domain.Photo, *domain.PhotoWarning, error) {
 	photo := domain.Photo{
 		Name:        name,
 		TakenAt:     takenAt,
+		TimeSource:  timeSource,
 		HasPosition: meta.hasPosition,
 		Latitude:    meta.latitude,
 		Longitude:   meta.longitude,

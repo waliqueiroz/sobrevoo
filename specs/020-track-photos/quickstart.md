@@ -9,7 +9,7 @@ ajustando os esperados.
 
 ## Pré-requisitos
 
-- Binário construído da branch `019-track-photos` (`make build`, que gera
+- Binário construído da branch `020-track-photos` (`make build`, que gera
   `bin/sobrevoo`).
 - Um trajeto GPS com horários em todos os pontos e dados geográficos já
   registrados cobrindo a área (ou construídos com `geodata build`, etapa

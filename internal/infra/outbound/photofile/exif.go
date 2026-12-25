@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/waliqueiroz/sobrevoo/internal/domain"
 )
 
 // exifData is what this adapter reads out of a photo's EXIF: the capture
@@ -28,29 +30,31 @@ type exifData struct {
 	hasGPSInstant bool
 }
 
-// captureTime is the absolute instant the photo was taken. The recorded
-// wall-clock time in its recorded offset wins. Without a usable offset,
-// the GPS date/time stamp — recorded in UTC, so it needs no offset and
-// does not depend on the machine's time zone — wins over reading the
-// wall-clock time as local time, which is the last resort. It reports
-// false when none of the three is usable.
-func (e exifData) captureTime() (time.Time, bool) {
+// captureTime is the absolute instant the photo was taken, and where it
+// came from — the source decides whether a camera-clock correction may
+// move it (domain.PlacePhotos). The recorded wall-clock time in its
+// recorded offset wins. Without a usable offset, the GPS date/time stamp
+// — recorded in UTC, so it needs no offset and does not depend on the
+// machine's time zone — wins over reading the wall-clock time as local
+// time, which is the last resort. It reports false when none of the
+// three is usable.
+func (e exifData) captureTime() (time.Time, domain.PhotoTimeSource, bool) {
 	if location, ok := parseOffset(e.offset); ok && e.dateTime != "" {
 		if takenAt, err := time.ParseInLocation("2006:01:02 15:04:05", e.dateTime, location); err == nil {
-			return takenAt, true
+			return takenAt, domain.PhotoTimeSourceOffset, true
 		}
 	}
 	if e.hasGPSInstant {
-		return e.gpsInstant, true
+		return e.gpsInstant, domain.PhotoTimeSourceGPS, true
 	}
 	if e.dateTime == "" {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
 	takenAt, err := time.ParseInLocation("2006:01:02 15:04:05", e.dateTime, time.Local)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
-	return takenAt, true
+	return takenAt, domain.PhotoTimeSourceLocal, true
 }
 
 // parseOffset reads an OffsetTimeOriginal ("+HH:MM" / "-HH:MM") as a fixed

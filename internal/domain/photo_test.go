@@ -161,6 +161,51 @@ func Test_PlacePhotos_OverlayQueueAtTheEnd(t *testing.T) {
 		assert.Empty(t, warnings)
 	})
 
+	t.Run("should warn and leave out a card the queue leaves only one frame for", func(t *testing.T) {
+		// given: the first card runs 251..298, so the queue leaves the
+		// photo on the last frame a single frame — a blink at full
+		// opacity, not a card anyone can see
+		plan := photoPlan(300, start)
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, []domain.Photo{
+			aPhoto("a.jpg", start.Add(275*time.Second)),
+			aPhoto("last.jpg", start.Add(299*time.Second)),
+		}, domain.DefaultPhotoConfig())
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, placed, 1)
+		assert.Equal(t, "a.jpg", placed[0].Photo.Name)
+		require.Len(t, warnings, 1)
+		assert.Equal(t, "last.jpg", warnings[0].Name)
+		assert.Contains(t, warnings[0].Reason, "--photo-mode pause")
+		assert.Contains(t, domain.DescribePhotos(domain.NewPhotoSet(placed, domain.DefaultPhotoConfig())), "1 photo(s)")
+	})
+
+	t.Run("should keep a card the queue leaves exactly the fades and a full-opacity frame", func(t *testing.T) {
+		// given: the first card runs 235..282, leaving the last photo
+		// 283..299 — 17 frames, the 8-frame fade in, one frame at full
+		// opacity and the 8-frame fade out
+		plan := photoPlan(300, start)
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, []domain.Photo{
+			aPhoto("a.jpg", start.Add(259*time.Second)),
+			aPhoto("last.jpg", start.Add(299*time.Second)),
+		}, domain.DefaultPhotoConfig())
+
+		// then
+		require.NoError(t, err)
+		assert.Len(t, placed, 2)
+		assert.Empty(t, warnings)
+		timeline := domain.PhotoTimeline(plan, placed, domain.DefaultPhotoConfig())
+		require.NotNil(t, timeline[283].Card)
+		assert.Equal(t, 1, timeline[283].Card.PhotoIndex)
+		require.NotNil(t, timeline[291].Card)
+		assert.Equal(t, 1.0, timeline[291].Card.Alpha)
+	})
+
 	t.Run("should pull the card of a photo on the last frame back to fit whole", func(t *testing.T) {
 		// given
 		plan := photoPlan(300, start)
@@ -301,5 +346,59 @@ func Test_PhotoConfig(t *testing.T) {
 		assert.NotEqual(t, overlay.Fingerprint(), shifted.Fingerprint(),
 			"a time shift is another set of frames")
 		assert.Empty(t, domain.PhotoSet{}.Fingerprint())
+	})
+}
+
+func Test_PlacePhotos_TimeShift(t *testing.T) {
+	start := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	plan := photoPlan(300, start)
+	config := domain.DefaultPhotoConfig()
+	config.TimeShift = time.Hour
+
+	t.Run("should shift only the unanchored wall-clock time in a mixed set", func(t *testing.T) {
+		// given: three photos all recorded an hour before the activity
+		// started, one per time source — only the wall clock read as
+		// local time can be the wrong camera clock the shift corrects;
+		// the offset-anchored and GPS times are already absolute, so
+		// they stay an hour early and fall outside the activity
+		local := aPhoto("local.jpg", start.Add(-time.Hour+30*time.Second))
+		local.TimeSource = domain.PhotoTimeSourceLocal
+		offset := aPhoto("offset.jpg", start.Add(-time.Hour+30*time.Second))
+		offset.TimeSource = domain.PhotoTimeSourceOffset
+		gps := aPhoto("gps.jpg", start.Add(-time.Hour+30*time.Second))
+		gps.TimeSource = domain.PhotoTimeSourceGPS
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, []domain.Photo{local, offset, gps}, config)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, placed, 1)
+		assert.Equal(t, "local.jpg", placed[0].Photo.Name)
+		assert.Equal(t, 30, placed[0].FrameIndex)
+		assert.True(t, placed[0].Photo.TakenAt.Equal(start.Add(30*time.Second)))
+		require.Len(t, warnings, 2)
+		assert.Equal(t, "offset.jpg", warnings[0].Name)
+		assert.Equal(t, "gps.jpg", warnings[1].Name)
+	})
+
+	t.Run("should not move anchored times that are already inside the activity", func(t *testing.T) {
+		// given
+		offset := aPhoto("offset.jpg", start.Add(30*time.Second))
+		offset.TimeSource = domain.PhotoTimeSourceOffset
+		gps := aPhoto("gps.jpg", start.Add(40*time.Second))
+		gps.TimeSource = domain.PhotoTimeSourceGPS
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, []domain.Photo{offset, gps}, config)
+
+		// then: frames and instants exactly as recorded, shift or not
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		require.Len(t, placed, 2)
+		assert.Equal(t, 30, placed[0].FrameIndex)
+		assert.Equal(t, 40, placed[1].FrameIndex)
+		assert.True(t, placed[0].Photo.TakenAt.Equal(start.Add(30*time.Second)))
+		assert.True(t, placed[1].Photo.TakenAt.Equal(start.Add(40*time.Second)))
 	})
 }

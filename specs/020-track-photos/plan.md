@@ -1,6 +1,6 @@
 # Plano de Implementação: Fotos no Trajeto
 
-**Branch**: `019-track-photos` | **Data**: 2026-12-25 | **Especificação**: [spec.md](./spec.md)
+**Branch**: `020-track-photos` | **Data**: 2026-12-25 | **Especificação**: [spec.md](./spec.md)
 
 **Entrada**: Especificação de funcionalidade de `/specs/020-track-photos/spec.md`
 
@@ -217,7 +217,7 @@ cmd/sobrevoo/
 
 README.md                        # +fotos no trajeto, modos, HEIC fora,
                                  #  códigos de saída 67–69 (Polish)
-CLAUDE.md                        # +etapa 19 no resumo e nas seções de
+CLAUDE.md                        # +etapa 20 no resumo e nas seções de
                                  #  arquitetura (Polish)
 ```
 

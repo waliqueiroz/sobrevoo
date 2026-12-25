@@ -40,14 +40,9 @@ func (s *photoService) Load(plan domain.CameraPlan, paths []string, config domai
 	if err != nil {
 		return domain.PhotoSet{}, warnings, err
 	}
-	// A camera clock that was off is corrected before matching, so the
-	// placed instant, the pin and the set identity all carry the
-	// corrected time.
-	if config.TimeShift != 0 {
-		for i := range photos {
-			photos[i].TakenAt = photos[i].TakenAt.Add(config.TimeShift)
-		}
-	}
+	// The camera-clock correction is a domain rule — PlacePhotos applies
+	// it only to unanchored wall-clock times — so this service only
+	// orchestrates, as the constitution's Principle IX asks.
 	placed, placeWarnings, err := domain.PlacePhotos(plan, photos, config)
 	warnings = append(warnings, placeWarnings...)
 	if err != nil {

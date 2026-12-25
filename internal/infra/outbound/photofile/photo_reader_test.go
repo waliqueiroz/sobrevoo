@@ -42,6 +42,7 @@ func Test_Reader_Read(t *testing.T) {
 		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
 		_, offset := photos[0].TakenAt.Zone()
 		assert.Equal(t, -3*3600, offset)
+		assert.Equal(t, domain.PhotoTimeSourceOffset, photos[0].TimeSource)
 		assert.False(t, photos[0].HasPosition)
 	})
 
@@ -61,6 +62,7 @@ func Test_Reader_Read(t *testing.T) {
 		expected := time.Date(2026, 12, 24, 10, 30, 0, 0, time.Local)
 		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
 		assert.True(t, photos[0].TakenAt.Location() == time.Local)
+		assert.Equal(t, domain.PhotoTimeSourceLocal, photos[0].TimeSource)
 	})
 
 	t.Run("should read the GPS date and time stamp as UTC when no offset is recorded", func(t *testing.T) {
@@ -83,6 +85,7 @@ func Test_Reader_Read(t *testing.T) {
 		require.Len(t, photos, 1)
 		expected := time.Date(2026, 12, 24, 13, 30, 7, 500*1000*1000, time.UTC)
 		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
+		assert.Equal(t, domain.PhotoTimeSourceGPS, photos[0].TimeSource)
 	})
 
 	t.Run("should prefer the recorded offset over the GPS stamp", func(t *testing.T) {

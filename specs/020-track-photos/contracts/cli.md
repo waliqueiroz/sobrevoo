@@ -43,7 +43,7 @@ Interrupção (Ctrl+C/`SIGTERM`) usa o mesmo `interruptContext` de hoje.
 | `--photos <dir-ou-arquivo>` | caminho, repetível | — (sem fotos) | Fotos do passeio a incluir. Uma pasta contribui com os JPEG/PNG diretamente dentro dela (sem recursão, extensão sem diferenciar maiúsculas); um arquivo, consigo mesmo. A mesma foto apontada duas vezes entra uma vez (FR-001). |
 | `--photo-mode` | `overlay` \| `pause` | `overlay` (configuração) | `overlay`: cartão sobre o voo em movimento, sem mudar a duração. `pause`: voo congelado no instante de cada foto, vídeo mais longo pela soma das pausas (FR-011, FR-012). Exige `--photos`. |
 | `--photo-duration <segundos>` | número > 0 | `1.6` no `overlay`, `2` no `pause` (configuração) | Quanto tempo o cartão fica (`overlay`) ou a pausa dura (`pause`) (FR-018). Exige `--photos`. |
-| `--photo-time-shift <duração>` | duração com sinal (ex. `+1h`, `--photo-time-shift=-90s`) | `0` | Correção de relógio de câmera fora da hora, somada à hora de todas as fotos antes do casamento (FR-003). Exige `--photos`. |
+| `--photo-time-shift <duração>` | duração com sinal (ex. `+1h`, `--photo-time-shift=-90s`) | `0` | Correção de relógio de câmera fora da hora, somada antes do casamento somente às fotos cuja hora veio da hora de parede local (sem `OffsetTimeOriginal` utilizável e sem carimbo GPS); horas ancoradas pelo offset ou pelo GPS ficam intactas (FR-003). Exige `--photos`. |
 
 `--photo-mode`, `--photo-duration` ou `--photo-time-shift` sem
 `--photos` é erro de uso
@@ -57,8 +57,10 @@ orientação EXIF é aplicada. A hora é resolvida nesta ordem:
 `DateTimeOriginal` no `OffsetTimeOriginal` utilizável; senão o carimbo
 GPS (`GPSDateStamp`/`GPSTimeStamp`, gravado em UTC) utilizável, inclusive
 sem `DateTimeOriginal`; senão a hora de parede no fuso horário local da
-máquina. `--photo-time-shift` é somado à hora resolvida de todas as
-fotos antes do casamento. Só JPEG e PNG são decodificados.
+máquina. `--photo-time-shift` é somado antes do casamento somente à
+hora resolvida pela hora de parede local; a ancorada pelo offset e a do
+carimbo GPS já são absolutas e ficam intactas. Só JPEG e PNG são
+decodificados.
 
 | Situação | Resultado |
 |---|---|
@@ -70,7 +72,7 @@ fotos antes do casamento. Só JPEG e PNG são decodificados.
 | Arquivo não suportado apontado explicitamente (por exemplo `.heic`) | Erro nomeando o arquivo e sugerindo converter para JPEG (código 69). |
 | Caminho `--photos` que não existe | Erro nomeando o caminho (código 69). |
 | Todas as fotos descartadas | Voo sem fotos, um aviso por foto, código de saída 0. |
-| Cartão sem espaço no fim do voo no modo `overlay` (a fila empurrou para além do último quadro) | Aviso nomeando a foto e sugerindo `--photo-mode pause` ou `--photo-duration` menor; a foto fica de fora (sem pino, fora da contagem de posicionadas) e o comando segue. No `pause` isso não acontece: a pausa alonga o vídeo. |
+| Cartão sem espaço no fim do voo no modo `overlay` (a fila empurrou para além do último quadro, ou deixou menos que os fades e um quadro em opacidade total) | Aviso nomeando a foto e sugerindo `--photo-mode pause` ou `--photo-duration` menor; a foto fica de fora (sem pino, fora da contagem de posicionadas) e o comando segue. No `pause` isso não acontece: a pausa alonga o vídeo. |
 
 ## Saída (avisos, em `stderr`)
 

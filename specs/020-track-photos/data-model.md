@@ -82,6 +82,11 @@ type Photo struct {
     // EXIF time: PlacePhotos discards it with a warning, never guesses.
     TakenAt *time.Time
 
+    // TimeSource is where TakenAt came from — offset, GPS stamp or
+    // local wall clock. Only the local one may be moved by
+    // --photo-time-shift (FR-003); the rule lives in PlacePhotos.
+    TimeSource PhotoTimeSource
+
     // Location is the EXIF GPS coordinate, when the photo carries one.
     Location *Coordinate
 

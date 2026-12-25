@@ -38,9 +38,12 @@ func ParsePhotoMode(name string) (PhotoMode, error) {
 // PhotoConfig is how photos are shown: the mode and how long each card
 // stays. CardDuration is the card's time on screen in overlay mode;
 // PauseDuration is how long the flight freezes per photo in pause mode.
-// TimeShift corrects a camera clock that was off — added to every photo's
-// instant before it is matched to the track, zero by default. The fades
-// are fixed drawing constants, not configuration.
+// TimeShift corrects a camera clock that was off — added before matching
+// only to photos whose instant came from the camera's wall clock read as
+// local time (PhotoTimeSourceLocal), the one source a wrong clock can
+// poison. Instants anchored by a recorded offset or by the GPS stamp are
+// already absolute and stay untouched. Zero by default. The fades are
+// fixed drawing constants, not configuration.
 type PhotoConfig struct {
 	Mode          PhotoMode
 	CardDuration  time.Duration
@@ -96,12 +99,34 @@ func (im PhotoImage) At(x, y int) RGB {
 	return im.Pixels[y*im.Width+x]
 }
 
+// PhotoTimeSource is where a photo's instant came from, which decides
+// whether a camera-clock correction may move it: only a wall-clock time
+// read as local time can be wrong by the clock being off. A time anchored
+// by its recorded offset, and the GPS stamp (UTC from the satellite), are
+// already absolute.
+type PhotoTimeSource string
+
+const (
+	// PhotoTimeSourceLocal is DateTimeOriginal read in the machine's
+	// local time zone, with no usable offset and no GPS stamp. It is
+	// also the zero value, so a Photo built without a source is treated
+	// as the unanchored wall clock it most likely is.
+	PhotoTimeSourceLocal PhotoTimeSource = "local"
+	// PhotoTimeSourceOffset is DateTimeOriginal in its recorded
+	// OffsetTimeOriginal.
+	PhotoTimeSourceOffset PhotoTimeSource = "offset"
+	// PhotoTimeSourceGPS is the GPS date/time stamp, recorded in UTC.
+	PhotoTimeSourceGPS PhotoTimeSource = "gps"
+)
+
 // Photo is one picture taken along the track, as read from its file: when
-// it was taken (absolute, from EXIF), where (only when the file carries a
-// GPS position) and the decoded image, already oriented.
+// it was taken (absolute, from EXIF) and where that instant came from,
+// where (only when the file carries a GPS position) and the decoded
+// image, already oriented.
 type Photo struct {
 	Name        string
 	TakenAt     time.Time
+	TimeSource  PhotoTimeSource
 	HasPosition bool
 	Latitude    float64
 	Longitude   float64
@@ -141,12 +166,19 @@ type PlacedPhoto struct {
 
 // PlacePhotos matches photos to plan by the clock: a photo's instant minus
 // the plan's ActivityStart is an activity elapsed, and the frame whose
-// ActivityElapsed is nearest is its frame. Photos taken before the activity
+// ActivityElapsed is nearest is its frame. Before matching, the config's
+// TimeShift corrects the photos whose instant came from an unanchored
+// wall clock (PhotoTimeSourceLocal, including the zero value); instants
+// anchored by a recorded offset or the GPS stamp are never shifted — a
+// wrong camera clock cannot have poisoned them, and shifting them would
+// move a right time to a wrong one. Photos taken before the activity
 // started or after it ended are warnings, left out — a position is never
 // invented for them. In overlay mode a photo whose card the queue pushes
-// past the end of the flight is likewise a warning, left out: it is not
-// counted as placed and gets no pin, rather than vanishing in silence
-// (pause mode always fits, by lengthening the video). The result is
+// past the end of the flight — or leaves only a blink of it, less than
+// the fades and a frame at full opacity — is likewise a warning, left
+// out: it is not counted as placed and gets no pin, rather than
+// vanishing in silence or flashing for a frame (pause mode always fits,
+// by lengthening the video). The result is
 // ordered by instant. A plan without an activity start (its time reference
 // is distance) cannot place photos at all: ErrPhotosRequireClock.
 func PlacePhotos(plan CameraPlan, photos []Photo, config PhotoConfig) ([]PlacedPhoto, []PhotoWarning, error) {
@@ -161,6 +193,13 @@ func PlacePhotos(plan CameraPlan, photos []Photo, config PhotoConfig) ([]PlacedP
 	end := start.Add(plan.Frames[len(plan.Frames)-1].ActivityElapsed)
 
 	ordered := append([]Photo{}, photos...)
+	if config.TimeShift != 0 {
+		for i := range ordered {
+			if ordered[i].TimeSource == "" || ordered[i].TimeSource == PhotoTimeSourceLocal {
+				ordered[i].TakenAt = ordered[i].TakenAt.Add(config.TimeShift)
+			}
+		}
+	}
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].TakenAt.Before(ordered[j].TakenAt) })
 
 	var placed []PlacedPhoto
@@ -189,7 +228,7 @@ func PlacePhotos(plan CameraPlan, photos []Photo, config PhotoConfig) ([]PlacedP
 	}
 
 	if config.Mode != PhotoModePause {
-		starts := overlayCardStarts(len(plan.Frames), placed, framesForDuration(plan, config.CardDuration))
+		starts := overlayCardStarts(len(plan.Frames), placed, framesForDuration(plan, config.CardDuration), framesForDuration(plan, PhotoFadeOverlay))
 		shown := placed[:0]
 		for i, photo := range placed {
 			if starts[i] < 0 {
@@ -326,15 +365,21 @@ func framesForDuration(plan CameraPlan, d time.Duration) int {
 }
 
 // overlayCardStarts is where each placed photo's card starts in overlay
-// mode, or -1 for a card the queue pushes past the end of the flight.
-// Cards queue: each starts centered on its photo's frame, or right after
-// the previous card leaves, whichever is later. A card that would run past
-// the end is pulled back to end with the flight — the last frame's photo
-// gets its whole card — but never back over the previous card: when the
-// queue leaves no frame at all, the card does not fit (-1) and PlacePhotos
-// leaves that photo out with a warning. A card the queue leaves only part
-// of the end for still shows, cut by the end of the flight.
-func overlayCardStarts(frameCount int, placed []PlacedPhoto, cardFrames int) []int {
+// mode, or -1 for a card the queue leaves no room worth showing at the
+// end of the flight. Cards queue: each starts centered on its photo's
+// frame, or right after the previous card leaves, whichever is later. A
+// card that would run past the end is pulled back to end with the flight
+// — the last frame's photo gets its whole card — but never back over the
+// previous card. What the queue leaves of a card must still be a card:
+// at least the fade in, one frame at full opacity and the fade out
+// (2*fadeFrames+1 frames, or the whole card when the card itself is
+// shorter than that). Less than that is a blink at full opacity, not a
+// showing, so the card does not fit (-1) and PlacePhotos leaves that
+// photo out with a warning; a rejected card consumes no room. A card the
+// queue leaves at least that much of the end for still shows, cut by the
+// end of the flight.
+func overlayCardStarts(frameCount int, placed []PlacedPhoto, cardFrames, fadeFrames int) []int {
+	minimumVisible := min(cardFrames, 2*fadeFrames+1, frameCount)
 	starts := make([]int, len(placed))
 	nextFree := 0
 	for i, photo := range placed {
@@ -342,11 +387,11 @@ func overlayCardStarts(frameCount int, placed []PlacedPhoto, cardFrames int) []i
 		if start+cardFrames > frameCount {
 			start = max(nextFree, frameCount-cardFrames)
 		}
-		if start >= frameCount {
+		start = max(start, 0)
+		if frameCount-start < minimumVisible {
 			starts[i] = -1
 			continue
 		}
-		start = max(start, 0)
 		starts[i] = start
 		nextFree = min(start+cardFrames, frameCount)
 	}
@@ -359,7 +404,7 @@ func overlayTimeline(plan CameraPlan, placed []PlacedPhoto, cardFrames, fadeFram
 		output[i].PlanIndex = i
 	}
 
-	for photoIndex, start := range overlayCardStarts(len(output), placed, cardFrames) {
+	for photoIndex, start := range overlayCardStarts(len(output), placed, cardFrames, fadeFrames) {
 		if start < 0 {
 			continue // PlacePhotos leaves such a photo out, with a warning
 		}

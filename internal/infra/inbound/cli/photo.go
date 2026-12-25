@@ -21,7 +21,7 @@ const (
 	photosUsage         = "Photos taken along the track: a directory of photos or a photo file, matched to the track by their EXIF time (repeatable)"
 	photoModeUsage      = "How photo cards meet the flight: overlay (card over the moving flight) or pause (the flight freezes at each photo)"
 	photoDurationUsage  = "How long each photo card stays, in seconds (the pause length in pause mode)"
-	photoTimeShiftUsage = "Correction for a camera clock that was off, added to every photo's EXIF time before matching (for example +1h or --photo-time-shift=-90s)"
+	photoTimeShiftUsage = "Correction for a camera clock that was off, added before matching only to photos whose EXIF time has no recorded offset and no GPS time stamp — anchored times are already absolute and stay untouched (for example +1h or --photo-time-shift=-90s)"
 )
 
 // photoFlags are the values of the photo flags of one command.

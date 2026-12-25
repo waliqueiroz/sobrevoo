@@ -71,7 +71,7 @@ dependência nova no `go.mod`; `RenderVersion` não sobe.
 **Propósito**: um ponto de partida próprio (branch), verde. Sem emenda
 constitucional nesta etapa (research item 12).
 
-- [x] T001 Confirmar o branch `019-track-photos` (a partir da `main` f254a3c) e `make build`, `make test`, `make lint` e `make generate` verdes antes de qualquer mudança (linha de base; `make generate` sem diff depois)
+- [x] T001 Confirmar o branch `020-track-photos` (a partir da `main` f254a3c) e `make build`, `make test`, `make lint` e `make generate` verdes antes de qualquer mudança (linha de base; `make generate` sem diff depois)
 
 **Checkpoint**: repositório pronto para a Phase 2.
 
@@ -221,9 +221,21 @@ modos, e nenhuma foto entra no lugar errado em silêncio.
 **Propósito**: documentação e verificação final da etapa inteira.
 
 - [x] T054 [P] README.md: fotos no trajeto (`--photos`, modos, duração, descartes com aviso, HEIC fora e conversão, plano antigo pedindo regeneração), códigos de saída 67–69
-- [x] T055 [P] CLAUDE.md: etapa 19 no resumo e nas seções de arquitetura (porta `PhotoReader`, adapter `photofile`, `ActivityStart`/formato 4, linha do tempo de saída, `RenderVersion` intacta)
+- [x] T055 [P] CLAUDE.md: etapa 20 no resumo e nas seções de arquitetura (porta `PhotoReader`, adapter `photofile`, `ActivityStart`/formato 4, linha do tempo de saída, `RenderVersion` intacta)
 - [x] T056 `quickstart.md` inteiro executado com o caso real de Itaquara e o resultado registrado; qualquer divergência vira correção ou limitação documentada na spec, nunca silêncio
 - [x] T057 Verificação final: `make build`, `make test`, `make lint` e `make generate` verdes (generate sem diff), `go.mod` sem dependência nova, e revisão de que nenhum arquivo fora do escopo da etapa foi alterado
+
+---
+
+## Phase 7: Correções do review do PR #7 (2026-12-25)
+
+**Propósito**: os três comentários do review do PR já rebaseado sobre a
+main pós-etapa 019.
+
+- [x] T058 Cartão que a fila deixa com menos que os fades e um quadro em opacidade total no fim do voo não conta como exibido: `overlayCardStarts` exige o mínimo visível (`2*fade+1`, ou o cartão inteiro se mais curto) e abaixo disso a foto fica de fora com o mesmo aviso, fora da contagem e sem pino (FR-014); testes do cartão de 1 quadro e da fronteira exata do mínimo, sem quebrar o cartão único do fim puxado para caber inteiro
+- [x] T059 `--photo-time-shift` só desloca a hora de parede local: `Photo.TimeSource` (offset/GPS/local) registrado na leitura EXIF, regra movida do serviço de aplicação para `domain.PlacePhotos` (Princípio IX), ajuda da flag, contrato CLI, spec (FR-003), README e CLAUDE.md atualizados; testes dos três casos em conjunto misto e da origem registrada pelo leitor
+- [x] T060 Referências obsoletas ao branch renumerado trocadas para `020-track-photos` (spec, plan, quickstart, T001) e "etapa 19" das fotos para etapa 20 (plan, T055); as menções à etapa 019 do PR #5 ficam
+- [x] T061 Descrição do PR #7 atualizada: flags de foto fora do `video`, spec em `specs/020-track-photos/`, 66 do cache (etapa 019 já mergeada) e 67–69 das fotos; validação completa (`go test ./... -count=1`, vet, gofmt, `-race` nos pacotes tocados) e caso real de Itaquara conferido
 
 ---
 
