@@ -12,12 +12,13 @@ type FlightRequestBuilder struct {
 func NewFlightRequestBuilder() *FlightRequestBuilder {
 	return &FlightRequestBuilder{
 		request: domain.FlightRequest{
-			Parameters: NewPlanParametersBuilder().Build(),
-			Resolution: domain.Resolution{Width: 1080, Height: 1920},
-			Appearance: NewAppearanceBuilder().Build(),
-			Overlay:    NewOverlayConfigBuilder().Build(),
-			Quality:    domain.VideoQualityMedium,
-			Output:     "/tmp/flight.mp4",
+			Parameters:  NewPlanParametersBuilder().Build(),
+			Resolution:  domain.Resolution{Width: 1080, Height: 1920},
+			Appearance:  NewAppearanceBuilder().Build(),
+			Overlay:     NewOverlayConfigBuilder().Build(),
+			Quality:     domain.VideoQualityMedium,
+			Output:      "/tmp/flight.mp4",
+			PhotoConfig: domain.DefaultPhotoConfig(),
 		},
 	}
 }
@@ -64,6 +65,12 @@ func (b *FlightRequestBuilder) WithKeep(directory string) *FlightRequestBuilder 
 
 func (b *FlightRequestBuilder) WithOverwrite() *FlightRequestBuilder {
 	b.request.Overwrite = true
+	return b
+}
+
+func (b *FlightRequestBuilder) WithPhotos(paths []string, config domain.PhotoConfig) *FlightRequestBuilder {
+	b.request.Photos = paths
+	b.request.PhotoConfig = config
 	return b
 }
 

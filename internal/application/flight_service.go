@@ -36,6 +36,7 @@ type flightService struct {
 	geoSliceService   GeoSliceService
 	frameService      FrameService
 	videoService      VideoService
+	photoService      PhotoService
 	workspace         domain.Workspace
 }
 
@@ -46,6 +47,7 @@ func NewFlightService(
 	geoSliceService GeoSliceService,
 	frameService FrameService,
 	videoService VideoService,
+	photoService PhotoService,
 	workspace domain.Workspace,
 ) FlightService {
 	return &flightService{
@@ -53,6 +55,7 @@ func NewFlightService(
 		geoSliceService:   geoSliceService,
 		frameService:      frameService,
 		videoService:      videoService,
+		photoService:      photoService,
 		workspace:         workspace,
 	}
 }
@@ -115,6 +118,16 @@ func (s *flightService) Fly(ctx context.Context, reader io.Reader, request domai
 	}
 	summary.Completed = append(summary.Completed, domain.StageCameraPlanning)
 
+	// Photos are matched to the plan before any expensive stage, so a
+	// photo path that does not exist — or a track without timestamps —
+	// refuses early, and the warnings travel in the summary.
+	photos, photoWarnings, err := s.photoService.Load(plan, request.Photos, request.PhotoConfig)
+	summary.PhotoWarnings = photoWarnings
+	summary.PhotosPlaced = len(photos.Placed)
+	if err != nil {
+		return finish(err)
+	}
+
 	report(domain.StageGeoDataSlicing)
 	var slice domain.GeoSlice
 	if request.Keep != "" {
@@ -151,6 +164,7 @@ func (s *flightService) Fly(ctx context.Context, reader io.Reader, request domai
 		Appearance: request.Appearance,
 		Overlay:    request.Overlay,
 		Overwrite:  request.Overwrite,
+		Photos:     photos,
 	}, func(p domain.RenderProgress) {
 		if progress != nil {
 			progress(domain.FlightProgress{Stage: domain.StageFrameRendering, Render: &p})

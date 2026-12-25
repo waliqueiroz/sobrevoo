@@ -46,6 +46,10 @@ type VideoExporter interface {
 }
 
 // VideoRequest asks for the video of a plan from the frames in a directory.
+// How many frames the video joins is not asked here: the frames say it
+// themselves, in their mark (FrameMark.FrameCount), so a set lengthened by
+// photo pauses is joined whole without the photos being read again
+// (020-track-photos).
 type VideoRequest struct {
 	Directory string
 	Output    string

@@ -171,6 +171,25 @@ const (
 	LabelModeNone   LabelMode = "none"
 )
 
+// PhotoMode is how photo cards meet the flight when the user does not
+// choose otherwise (020-track-photos). The composition root maps it to the
+// domain's own type.
+type PhotoMode string
+
+const (
+	PhotoModeOverlay PhotoMode = "overlay"
+	PhotoModePause   PhotoMode = "pause"
+)
+
+// PhotoDefaults are what track photos use when the user chooses nothing
+// (020-track-photos): the card over the moving flight for 1.6 s, or a 2 s
+// freeze in pause mode — the durations the prototypes validated.
+type PhotoDefaults struct {
+	Mode         PhotoMode
+	CardSeconds  float64
+	PauseSeconds float64
+}
+
 // BuildDefaults is what "geodata build" builds when the user does not choose
 // otherwise (018-geo-data-build): a hybrid base map with place names, over
 // the track's area expanded by MarginKilometers on every side, from a
@@ -238,6 +257,10 @@ type Config struct {
 	// nothing.
 	BuildDefaults BuildDefaults
 
+	// PhotoDefaults are what track photos use when the user chooses
+	// nothing.
+	PhotoDefaults PhotoDefaults
+
 	// CameraTuning holds the constants of camera planning.
 	CameraTuning CameraTuning
 
@@ -279,6 +302,7 @@ func Load() (Config, error) {
 		DataDirectory:        filepath.Join(home, registryDir, dataDirName),
 		CacheDirectory:       filepath.Join(home, registryDir, cacheDirName),
 		BuildDefaults:        BuildDefaults{Style: BuildStyleHybrid, Labels: LabelModePlaces, MarginKilometers: 6, MaxCloudPercent: 20},
+		PhotoDefaults:        PhotoDefaults{Mode: PhotoModeOverlay, CardSeconds: 1.6, PauseSeconds: 2},
 		CameraTuning:         cameraTuning(),
 		SliceTuning:          sliceTuning(),
 		PlanDefaults:         PlanDefaults{FrameRate: 30, Distance: LevelMedium, Tilt: LevelMedium, AspectWidth: 9, AspectHeight: 16},

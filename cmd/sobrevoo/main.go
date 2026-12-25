@@ -22,6 +22,7 @@ import (
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geodatainspector"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geofabrik"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/jsonfile"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/photofile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/pngfile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/simplifier"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/smoother"
@@ -112,7 +113,8 @@ func run() int {
 	videoExporter := videofile.NewVideoExporter()
 	videoService := application.NewVideoService(frameRepository, videoEncoder, videoExporter)
 
-	flightService := application.NewFlightService(cameraPlanService, geoSliceService, frameService, videoService, workspace)
+	photoService := application.NewPhotoService(photofile.NewReader())
+	flightService := application.NewFlightService(cameraPlanService, geoSliceService, frameService, videoService, photoService, workspace)
 
 	geoDataCommand := cli.NewGeoDataCommand()
 	geoDataCommand.AddCommand(cli.NewGeoDataRegisterCommand(geoDataService))
@@ -132,8 +134,8 @@ func run() int {
 	cacheCommand.AddCommand(cli.NewCacheClearCommand(cacheService))
 
 	renderCommand := cli.NewRenderCommand()
-	renderCommand.AddCommand(cli.NewRenderFrameCommand(cameraPlanService, geoSliceService, frameService, defaultResolution, defaultAppearance, defaultOverlay))
-	renderCommand.AddCommand(cli.NewRenderAllCommand(cameraPlanService, geoSliceService, frameService, defaultResolution, defaultAppearance, defaultOverlay))
+	renderCommand.AddCommand(cli.NewRenderFrameCommand(cameraPlanService, geoSliceService, frameService, photoService, defaultResolution, defaultAppearance, defaultOverlay, domainPhotoConfig(cfg.PhotoDefaults)))
+	renderCommand.AddCommand(cli.NewRenderAllCommand(cameraPlanService, geoSliceService, frameService, photoService, defaultResolution, defaultAppearance, defaultOverlay, domainPhotoConfig(cfg.PhotoDefaults)))
 
 	root := cli.NewRootCommand(resolveVersion())
 	root.AddCommand(cli.NewInspectCommand(trackService, domainLevel(cfg.DefaultLevel)))
@@ -142,7 +144,7 @@ func run() int {
 	root.AddCommand(cacheCommand)
 	root.AddCommand(renderCommand)
 	root.AddCommand(cli.NewVideoCommand(cameraPlanService, videoService, domainVideoQuality(cfg.VideoDefaults.Quality)))
-	root.AddCommand(cli.NewFlightCommand(flightService, domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel), defaultResolution, defaultAppearance, defaultOverlay, domainVideoQuality(cfg.VideoDefaults.Quality)))
+	root.AddCommand(cli.NewFlightCommand(flightService, domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel), defaultResolution, defaultAppearance, defaultOverlay, domainVideoQuality(cfg.VideoDefaults.Quality), domainPhotoConfig(cfg.PhotoDefaults)))
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

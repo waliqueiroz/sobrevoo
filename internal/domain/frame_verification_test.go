@@ -36,7 +36,7 @@ func Test_FrameDirectory_Verify_Success(t *testing.T) {
 		directory := framesOfPlan(plan).Build()
 
 		// when
-		resolution, err := directory.Verify(plan)
+		resolution, _, err := directory.Verify(plan)
 
 		// then
 		require.NoError(t, err)
@@ -49,7 +49,7 @@ func Test_FrameDirectory_Verify_Success(t *testing.T) {
 		directory := framesOfPlan(plan).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.NoError(t, err)
@@ -61,7 +61,7 @@ func Test_FrameDirectory_Verify_Success(t *testing.T) {
 		directory := framesOfPlan(plan).WithForeignFrame(500).WithForeignFrame(20).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.NoError(t, err)
@@ -76,7 +76,7 @@ func Test_FrameDirectory_Verify_NoFrames(t *testing.T) {
 		directory := builddomain.NewFrameDirectoryBuilder().Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameDirectoryInvalid)
@@ -88,7 +88,7 @@ func Test_FrameDirectory_Verify_NoFrames(t *testing.T) {
 		directory := builddomain.NewFrameDirectoryBuilder().WithForeignFrame(0).WithForeignFrame(1).WithForeignFrame(2).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameDirectoryInvalid)
@@ -100,7 +100,7 @@ func Test_FrameDirectory_Verify_NoFrames(t *testing.T) {
 		directory := builddomain.NewFrameDirectoryBuilder().WithForeignFrame(0).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameDirectoryInvalid)
@@ -117,7 +117,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := framesOfPlan(plan).WithPlanID("").WithOursFrames(0, 19, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesWithoutPlanID)
@@ -129,7 +129,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := framesOfPlan(plan).WithFrameWithoutPlan(3, "set-a").WithFrameWithoutPlan(4, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesWithoutPlanID)
@@ -141,7 +141,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := framesOfPlan(plan).WithPlanID(other).WithOursFrames(0, 19, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
@@ -153,7 +153,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := framesOfPlan(plan).WithFrameOfPlan(9, "set-a", other).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
@@ -165,7 +165,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := framesOfPlan(plan).WithFrameWithoutPlan(0, "set-a").WithFrameOfPlan(1, "set-a", other).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrFramesWithoutPlanID)
@@ -176,7 +176,7 @@ func Test_FrameDirectory_Verify_PlanIdentification(t *testing.T) {
 		directory := builddomain.NewFrameDirectoryBuilder().WithPlanID(other).WithOursFrames(0, 5, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan, "not that frames are missing")
@@ -196,7 +196,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
@@ -212,7 +212,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
@@ -229,7 +229,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
@@ -241,7 +241,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := framesOfPlan(plan).WithResolution(domain.Resolution{Width: 1081, Height: 1921}).WithOursFrames(0, 29, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
@@ -254,8 +254,8 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		oddHeight := framesOfPlan(plan).WithResolution(domain.Resolution{Width: 360, Height: 641}).WithOursFrames(0, 29, "set-a").Build()
 
 		// when
-		_, errWidth := oddWidth.Verify(plan)
-		_, errHeight := oddHeight.Verify(plan)
+		_, _, errWidth := oddWidth.Verify(plan)
+		_, _, errHeight := oddHeight.Verify(plan)
 
 		// then
 		assert.ErrorIs(t, errWidth, domain.ErrFrameResolutionInvalid)
@@ -267,7 +267,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := framesOfPlan(plan).WithResolution(domain.Resolution{Width: 64, Height: 48}).WithOursFrames(0, 29, "set-a").Build()
 
 		// when
-		resolution, err := directory.Verify(plan)
+		resolution, _, err := directory.Verify(plan)
 
 		// then
 		require.NoError(t, err)
@@ -279,7 +279,7 @@ func Test_FrameDirectory_Verify_Resolution(t *testing.T) {
 		directory := framesOfPlan(plan).WithFrameOfResolution(3, "set-b", small).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
@@ -295,7 +295,7 @@ func Test_FrameDirectory_Verify_Sets(t *testing.T) {
 		directory := framesOfPlan(plan).WithOursFrame(4, "set-b").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
@@ -307,7 +307,7 @@ func Test_FrameDirectory_Verify_Sets(t *testing.T) {
 		directory := framesOfPlan(plan).WithOursFrame(4, "set-b").WithOursFrame(5, "set-c").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
@@ -325,7 +325,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -340,7 +340,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -357,7 +357,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -369,11 +369,11 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := framesOfPlan(plan).WithOursFrame(20, "set-a").WithOursFrame(21, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
-		assert.ErrorContains(t, err, "2 not in the plan (20-21; the plan has frames 0 to 19)")
+		assert.ErrorContains(t, err, "2 beyond the set (20-21; the set has frames 0 to 19)")
 	})
 
 	t.Run("should say a number that appears more than once", func(t *testing.T) {
@@ -381,7 +381,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := framesOfPlan(plan).WithRepeatedFrame(3, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -393,7 +393,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := framesOfPlan(plan).WithRepeatedFrame(3, "set-a").WithRepeatedFrame(4, "set-a").WithRepeatedFrame(9, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -407,11 +407,11 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
-		assert.ErrorContains(t, err, "4 missing (12-15), 2 not in the plan (20-21; the plan has frames 0 to 19), number 2 appears more than once")
+		assert.ErrorContains(t, err, "4 missing (12-15), 2 beyond the set (20-21; the set has frames 0 to 19), number 2 appears more than once")
 	})
 
 	t.Run("should say that a file named like a missing frame was ignored, and why", func(t *testing.T) {
@@ -421,7 +421,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -436,7 +436,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -450,7 +450,7 @@ func Test_FrameDirectory_Verify_Numbering(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
@@ -465,7 +465,7 @@ func Test_FrameDirectory_Verify_Whole(t *testing.T) {
 		directory := framesOfPlan(plan).WithTruncatedFrame(7, "set-a").Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameFileInvalid)
@@ -481,7 +481,7 @@ func Test_FrameDirectory_Verify_Whole(t *testing.T) {
 		directory := builder.Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameFileInvalid)
@@ -496,10 +496,134 @@ func Test_FrameDirectory_Verify_Resolution_Grammar(t *testing.T) {
 		directory := framesOfPlan(plan).WithFrameOfResolution(10, "set-a", domain.Resolution{Width: 180, Height: 320}).Build()
 
 		// when
-		_, err := directory.Verify(plan)
+		_, _, err := directory.Verify(plan)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrFrameResolutionInvalid)
 		assert.ErrorContains(t, err, "but 1 differs (frame_000010.png is 180x320)")
+	})
+}
+
+func Test_FrameDirectory_Verify_FrameCount(t *testing.T) {
+	plan := planOfNFrames(20)
+
+	t.Run("should give the count the frames carry, longer than the plan in a photo pause set", func(t *testing.T) {
+		// given: 80 frames of a 20-frame plan, saying the set holds 80
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).WithFrameCount(80).
+			WithOursFrames(0, 79, "set-a").Build()
+
+		// when
+		_, count, err := directory.Verify(plan)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 80, count)
+	})
+
+	t.Run("should refuse a pause set cut short at the tail, not join it as a shorter video", func(t *testing.T) {
+		// given: the first 50 of a set that says it holds 80
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).WithFrameCount(80).
+			WithOursFrames(0, 49, "set-a").Build()
+
+		// when
+		_, _, err := directory.Verify(plan)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
+		assert.ErrorContains(t, err, "30 missing (50-79)")
+	})
+
+	t.Run("should refuse frames beyond the count the set carries", func(t *testing.T) {
+		// given
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).WithFrameCount(20).
+			WithOursFrames(0, 21, "set-a").Build()
+
+		// when
+		_, _, err := directory.Verify(plan)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
+		assert.ErrorContains(t, err, "2 beyond the set (20-21; the set has frames 0 to 19)")
+	})
+
+	t.Run("should refuse frames carrying different counts", func(t *testing.T) {
+		// given
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).WithFrameCount(20).
+			WithOursFrames(0, 18, "set-a").
+			WithFrameCount(80).WithOursFrame(19, "set-a").Build()
+
+		// when
+		_, _, err := directory.Verify(plan)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
+		assert.ErrorContains(t, err, "different frame counts (20 and 80)")
+	})
+
+	t.Run("should refuse a count smaller than the plan", func(t *testing.T) {
+		// given
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).WithFrameCount(10).
+			WithOursFrames(0, 9, "set-a").Build()
+
+		// when
+		_, _, err := directory.Verify(plan)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFramesDoNotMatchPlan)
+		assert.ErrorContains(t, err, "holds 10 frames, fewer than the plan's 20")
+	})
+
+	t.Run("should expect the plan's frames of a set drawn before marks carried the count", func(t *testing.T) {
+		// given
+		directory := framesOfPlan(plan).Build()
+
+		// when
+		_, count, err := directory.Verify(plan)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 20, count)
+	})
+
+	t.Run("should refuse an uncounted set longer than the plan, saying to draw it again", func(t *testing.T) {
+		// given: a pause set drawn before marks carried the count
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).
+			WithOursFrames(0, 79, "set-a").Build()
+
+		// when
+		_, _, err := directory.Verify(plan)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
+		assert.ErrorContains(t, err, "carry no frame count")
+		assert.ErrorContains(t, err, `render all --overwrite`)
+	})
+
+	t.Run("should judge a set resumed across the mark change by its counted frames", func(t *testing.T) {
+		// given: half the frames uncounted, half saying the set holds 80
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(domain.Resolution{Width: 360, Height: 640}).
+			WithPlanID(plan.ID()).
+			WithOursFrames(0, 39, "set-a").
+			WithFrameCount(80).WithOursFrames(40, 79, "set-a").Build()
+
+		// when
+		_, count, err := directory.Verify(plan)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 80, count)
 	})
 }

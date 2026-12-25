@@ -231,15 +231,23 @@ func Test_NewFrameMark(t *testing.T) {
 
 	t.Run("should carry the set of the frames", func(t *testing.T) {
 		// given / when
-		mark := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay)
+		mark := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
 
 		// then
 		assert.Equal(t, domain.NewFrameSetID(plan, slice, resolution, tuning, appearance, overlay), mark.SetID)
 	})
 
+	t.Run("should carry how many frames the set holds", func(t *testing.T) {
+		// given / when
+		mark := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
+
+		// then
+		assert.Equal(t, 3, mark.FrameCount)
+	})
+
 	t.Run("should carry the identification of the plan, in 64 lowercase hexadecimal characters", func(t *testing.T) {
 		// given / when
-		mark := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay)
+		mark := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
 
 		// then
 		assert.Equal(t, plan.ID(), mark.PlanID)
@@ -251,8 +259,8 @@ func Test_NewFrameMark(t *testing.T) {
 		samePlan := builddomain.NewCameraPlanBuilder().Build()
 
 		// when
-		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay)
-		second := domain.NewFrameMark(samePlan, slice, resolution, tuning, appearance, overlay)
+		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
+		second := domain.NewFrameMark(samePlan, slice, resolution, tuning, appearance, overlay, 3)
 
 		// then
 		assert.Equal(t, first, second)
@@ -267,8 +275,8 @@ func Test_NewFrameMark(t *testing.T) {
 		).Build()
 
 		// when
-		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay)
-		second := domain.NewFrameMark(other, slice, resolution, tuning, appearance, overlay)
+		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
+		second := domain.NewFrameMark(other, slice, resolution, tuning, appearance, overlay, 3)
 
 		// then
 		assert.NotEqual(t, first.PlanID, second.PlanID)
@@ -277,8 +285,8 @@ func Test_NewFrameMark(t *testing.T) {
 
 	t.Run("should change the set, and not the plan identification, when only the resolution changes", func(t *testing.T) {
 		// given / when
-		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay)
-		second := domain.NewFrameMark(plan, slice, domain.Resolution{Width: 1280, Height: 720}, tuning, appearance, overlay)
+		first := domain.NewFrameMark(plan, slice, resolution, tuning, appearance, overlay, 3)
+		second := domain.NewFrameMark(plan, slice, domain.Resolution{Width: 1280, Height: 720}, tuning, appearance, overlay, 3)
 
 		// then
 		assert.Equal(t, first.PlanID, second.PlanID)

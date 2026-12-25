@@ -169,6 +169,13 @@ type CameraPlan struct {
 	// every frame's TrackElevation and TrackElevationGain are zero and
 	// meaningless (009-frame-overlays FR-016).
 	ElevationAvailable bool
+
+	// ActivityStart is the absolute instant the activity began — the first
+	// point's timestamp — when TimeReference is TimeReferenceClock; nil
+	// when the reference is distance. It is what a photo's EXIF instant is
+	// matched against (020-track-photos): a frame's ActivityElapsed plus
+	// this start is the real instant the frame shows.
+	ActivityStart *time.Time
 }
 
 // NewCameraPlan assembles a plan and computes its summary from the frames, so
@@ -368,6 +375,12 @@ func (c CameraPlan) ID() string {
 	write(int64(c.Parameters.Tilt))
 	write(int64(c.Parameters.Simplification))
 	write(int64(c.Parameters.Smoothing))
+
+	if c.ActivityStart != nil {
+		write(c.ActivityStart.UnixNano())
+	} else {
+		write(0)
+	}
 
 	write(int64(len(c.Frames)))
 	for _, f := range c.Frames {

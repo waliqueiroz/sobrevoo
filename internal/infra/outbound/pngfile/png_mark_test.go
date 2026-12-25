@@ -22,7 +22,7 @@ const (
 )
 
 // aMark is what a frame of this tool says about itself.
-var aMark = domain.FrameMark{SetID: anID, PlanID: aPlanID}
+var aMark = domain.FrameMark{SetID: anID, PlanID: aPlanID, FrameCount: 380}
 
 // patternFrame is a frame of 6 × 4 pixels, each of a color of its own.
 func patternFrame() domain.FrameImage {
@@ -84,7 +84,7 @@ func Test_encodeFrame(t *testing.T) {
 		assert.Equal(t, byte(0), data[28], "interlace")
 	})
 
-	t.Run("should have two text chunks right after the header, the set and then the plan, and no other auxiliary chunk", func(t *testing.T) {
+	t.Run("should have three text chunks right after the header, the set, the plan and the frame count, and no other auxiliary chunk", func(t *testing.T) {
 		// given / when
 		data, err := encodeFrame(patternFrame(), aMark)
 
@@ -94,8 +94,9 @@ func Test_encodeFrame(t *testing.T) {
 		assert.Equal(t, "IHDR", types[0])
 		assert.Equal(t, "tEXt", types[1])
 		assert.Equal(t, "tEXt", types[2])
+		assert.Equal(t, "tEXt", types[3])
 		assert.Equal(t, "IEND", types[len(types)-1])
-		for _, kind := range types[3:] {
+		for _, kind := range types[4:] {
 			assert.Contains(t, []string{"IDAT", "IEND"}, kind)
 		}
 
@@ -108,6 +109,23 @@ func Test_encodeFrame(t *testing.T) {
 		secondLength := int(binary.BigEndian.Uint32(second))
 		assert.Equal(t, "Sobrevoo\x00plan="+aPlanID, string(second[8:8+secondLength]))
 		assert.Equal(t, crc32.ChecksumIEEE(second[4:8+secondLength]), binary.BigEndian.Uint32(second[8+secondLength:]), "the checksum of the plan chunk")
+
+		third := second[12+secondLength:]
+		thirdLength := int(binary.BigEndian.Uint32(third))
+		assert.Equal(t, "Sobrevoo\x00frames=380", string(third[8:8+thirdLength]))
+		assert.Equal(t, crc32.ChecksumIEEE(third[4:8+thirdLength]), binary.BigEndian.Uint32(third[8+thirdLength:]), "the checksum of the frames chunk")
+	})
+
+	t.Run("should write no frames chunk for a mark without a count", func(t *testing.T) {
+		// given / when
+		data, err := encodeFrame(patternFrame(), domain.FrameMark{SetID: anID, PlanID: aPlanID})
+
+		// then
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), "frames=")
+		mark, ok := readMark(data)
+		assert.True(t, ok)
+		assert.Zero(t, mark.FrameCount)
 	})
 
 	t.Run("should give the same bytes for the same frame and set", func(t *testing.T) {
@@ -175,7 +193,7 @@ func Test_readMark(t *testing.T) {
 
 		// then
 		assert.True(t, ok)
-		assert.Equal(t, domain.FrameMark{SetID: anID}, mark)
+		assert.Equal(t, domain.FrameMark{SetID: anID, FrameCount: 380}, mark)
 	})
 
 	t.Run("should not find one in a PNG of another tool", func(t *testing.T) {
@@ -228,7 +246,7 @@ func Test_readMark(t *testing.T) {
 
 		// then
 		assert.True(t, ok)
-		assert.Equal(t, domain.FrameMark{SetID: anID}, mark)
+		assert.Equal(t, domain.FrameMark{SetID: anID, FrameCount: 380}, mark)
 	})
 
 	t.Run("should ignore a plan chunk that comes after the image data", func(t *testing.T) {
@@ -244,7 +262,7 @@ func Test_readMark(t *testing.T) {
 
 		// then
 		assert.True(t, ok)
-		assert.Equal(t, domain.FrameMark{SetID: anID}, mark)
+		assert.Equal(t, domain.FrameMark{SetID: anID, FrameCount: 380}, mark)
 	})
 
 	t.Run("should not find one when only the plan chunk is there", func(t *testing.T) {

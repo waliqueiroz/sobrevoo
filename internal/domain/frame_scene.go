@@ -23,6 +23,11 @@ type Scene struct {
 	appearance    Appearance
 	overlayConfig OverlayConfig
 
+	// photos is the photo set drawn on the frames — pins on the trail and
+	// cards over the flight (020-track-photos); empty draws exactly the
+	// frames drawn before that stage.
+	photos PhotoSet
+
 	// face rasterizes the screen overlay's text (frame_screen_overlay.go),
 	// built once here and reused by every Render of this Scene — the same
 	// pixel size is used for every frame of one drawing, so every glyph it
@@ -56,6 +61,16 @@ func NewScene(slice GeoSlice, decoder TileDecoder, tuning RenderTuning, appearan
 	return scene, nil
 }
 
+// NewSceneWithPhotos is NewScene for a drawing that also shows photos.
+func NewSceneWithPhotos(slice GeoSlice, decoder TileDecoder, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos PhotoSet) (*Scene, error) {
+	scene, err := NewScene(slice, decoder, tuning, appearance, overlay)
+	if err != nil {
+		return nil, err
+	}
+	scene.photos = photos
+	return scene, nil
+}
+
 // place puts the terrain on the plane of a frame.
 func (s *Scene) place(plane framePlane) terrain {
 	ground := make(terrain, len(s.surfaces))
@@ -74,6 +89,31 @@ func (s *Scene) place(plane framePlane) terrain {
 // The drawing stops when ctx is done and returns its error; a tile that is not
 // an image fails it with ErrSliceFileInvalid.
 func (s *Scene) Render(ctx context.Context, plan CameraPlan, index int, resolution Resolution) (FrameImage, FrameStats, error) {
+	return s.RenderOutput(ctx, plan, OutputFrame{PlanIndex: index}, resolution)
+}
+
+// RenderOutput draws one frame of the finished video: the plan frame
+// output.PlanIndex, with the photo pins on the trail and, when output.Card
+// is set, that photo's card over the flight (020-track-photos). Without
+// photos in the scene it is exactly Render.
+func (s *Scene) RenderOutput(ctx context.Context, plan CameraPlan, output OutputFrame, resolution Resolution) (FrameImage, FrameStats, error) {
+	image, stats, err := s.RenderBase(ctx, plan, output, resolution)
+	if err != nil {
+		return FrameImage{}, FrameStats{}, err
+	}
+	s.drawCard(image, output)
+	return image, stats, nil
+}
+
+// RenderBase draws everything of an output frame except the photo card:
+// the terrain, the trail, the marker, the photo pins — the pin of
+// output.Card's photo highlighted — and the screen overlay. A pause in
+// photo mode holds one plan frame and one highlighted pin while only the
+// card's alpha and scale change, so the base of the first frozen frame is
+// the base of every frozen frame: draw it once, then WithCard each one.
+// The pixels are RenderOutput's, card aside, by construction.
+func (s *Scene) RenderBase(ctx context.Context, plan CameraPlan, output OutputFrame, resolution Resolution) (FrameImage, FrameStats, error) {
+	index := output.PlanIndex
 	if index < 0 || index >= len(plan.Frames) {
 		return FrameImage{}, FrameStats{}, fmt.Errorf("%w: frame %d, the plan has frames 0 to %d", ErrFrameOutOfRange, index, len(plan.Frames)-1)
 	}
@@ -103,9 +143,39 @@ func (s *Scene) Render(ctx context.Context, plan CameraPlan, index int, resoluti
 	over.drawTrail(trail)
 	over.drawMarker(trail[index])
 
+	highlighted := -1
+	if output.Card != nil {
+		highlighted = output.Card.PhotoIndex
+	}
+	if !s.photos.Empty() {
+		s.drawPhotoPins(over, ground, plane, s.photos, highlighted)
+	}
+
 	screenOverlay{image: image, config: s.overlayConfig, appearance: s.appearance, face: s.face}.draw(plan, index)
 
 	return image, stats, nil
+}
+
+// WithCard is base with output's photo card drawn over a copy of it; base
+// itself is left untouched, ready for the next card of the same pause.
+// Without a card it is a plain copy. The result is pixel-identical to
+// RenderOutput of the same output frame.
+func (s *Scene) WithCard(base FrameImage, output OutputFrame) FrameImage {
+	image := FrameImage{Resolution: base.Resolution, Pix: make([]uint8, len(base.Pix))}
+	copy(image.Pix, base.Pix)
+	s.drawCard(image, output)
+	return image
+}
+
+// drawCard draws output's photo card over image, in place, when there is
+// one and its photo is in the scene.
+func (s *Scene) drawCard(image FrameImage, output OutputFrame) {
+	if output.Card == nil {
+		return
+	}
+	if highlighted := output.Card.PhotoIndex; highlighted >= 0 && highlighted < len(s.photos.Placed) {
+		s.drawPhotoCard(image, s.photos.Placed[highlighted].Photo, output.Card.Alpha, output.Card.Scale)
+	}
 }
 
 // onGround is a position of the plane on the terrain, lifted from it a little.

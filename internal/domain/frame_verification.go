@@ -16,10 +16,22 @@ const (
 	shortIDLength = 12
 )
 
-// Verify checks that the frames the directory lists can be joined into the video
-// of plan, and gives their resolution. Only the frames this tool drew count: what
-// else is named like a frame is somebody else's, and is neither missing, nor
-// repeated, nor left over.
+// Verify checks that the frames the directory lists can be joined into the
+// video of plan, and gives their resolution and how many frames the video
+// joins. Only the frames this tool drew count: what else is named like a
+// frame is somebody else's, and is neither missing, nor repeated, nor left
+// over.
+//
+// How many frames the set holds is read off the frames' own mark
+// (FrameMark.FrameCount) — more than the plan's when photo pauses inserted
+// frozen frames (020-track-photos) — never off the listing, so a set cut
+// short at the tail is incomplete, not a shorter video. Frames drawn before
+// marks carried the count say nothing: a set of those is expected to hold
+// the plan's frames, as it did before, and one longer than the plan is
+// refused, telling the user to draw it again so the frames carry the count.
+// A set mixing counted and uncounted frames of the same set — a drawing
+// resumed across the change — is judged by the count its counted frames
+// carry, which they must all agree on.
 //
 // It stops at the first kind of problem, from the one that says most to the one
 // that only makes sense once the others are out of the way: whether there are
@@ -30,10 +42,11 @@ const (
 // they belong to one set, because the set includes the resolution, and frames of
 // a drawing that was interrupted at another resolution should be told apart by
 // that —; whether they belong to one set (ErrFramesDoNotMatchPlan); whether
-// there is one, and only one, for each number of the plan, from 0 on
-// (ErrFrameSequenceInvalid); and whether each is a whole image
-// (ErrFrameFileInvalid). Each message says exactly what is wrong.
-func (d FrameDirectory) Verify(plan CameraPlan) (Resolution, error) {
+// the count they carry is one count, and not less than the plan's
+// (ErrFramesDoNotMatchPlan); whether there is one, and only one, for each
+// number of the set, from 0 on (ErrFrameSequenceInvalid); and whether each is
+// a whole image (ErrFrameFileInvalid). Each message says exactly what is wrong.
+func (d FrameDirectory) Verify(plan CameraPlan) (Resolution, int, error) {
 	var ours, foreign []FrameFile
 	for _, file := range d.Files {
 		if file.Ours {
@@ -43,27 +56,59 @@ func (d FrameDirectory) Verify(plan CameraPlan) (Resolution, error) {
 		}
 	}
 	if len(ours) == 0 {
-		return Resolution{}, noFramesError(len(foreign))
+		return Resolution{}, 0, noFramesError(len(foreign))
 	}
 
 	if err := verifyPlanIdentification(ours, plan); err != nil {
-		return Resolution{}, err
+		return Resolution{}, 0, err
 	}
 	resolution, err := verifyResolution(ours)
 	if err != nil {
-		return Resolution{}, err
+		return Resolution{}, 0, err
 	}
 	if err := verifySingleSet(ours); err != nil {
-		return Resolution{}, err
+		return Resolution{}, 0, err
 	}
-	if err := verifyNumbering(ours, foreign, len(plan.Frames)); err != nil {
-		return Resolution{}, err
+	frameCount, counted, err := verifyFrameCount(ours, plan)
+	if err != nil {
+		return Resolution{}, 0, err
+	}
+	if err := verifyNumbering(ours, foreign, frameCount, counted); err != nil {
+		return Resolution{}, 0, err
 	}
 	if err := verifyWhole(ours); err != nil {
-		return Resolution{}, err
+		return Resolution{}, 0, err
 	}
 
-	return resolution, nil
+	return resolution, frameCount, nil
+}
+
+// verifyFrameCount is how many frames the set holds, from the count the
+// frames carry in their mark, and whether any frame carried it. No counted
+// frame is a set drawn before marks carried the count: the plan's count is
+// expected of it, as before — and if it is longer than the plan (a
+// photo-pause set of that age), the numbering refusal says to draw it
+// again, since nothing in it says where it ends.
+func verifyFrameCount(ours []FrameFile, plan CameraPlan) (count int, counted bool, err error) {
+	for _, file := range ours {
+		if file.FrameCount <= 0 {
+			continue
+		}
+		if count == 0 {
+			count = file.FrameCount
+		} else if file.FrameCount != count {
+			return 0, false, fmt.Errorf("%w: the frames carry different frame counts (%d and %d); draw them again into an empty directory",
+				ErrFramesDoNotMatchPlan, count, file.FrameCount)
+		}
+	}
+	if count == 0 {
+		return len(plan.Frames), false, nil
+	}
+	if count < len(plan.Frames) {
+		return 0, false, fmt.Errorf("%w: the frames say the set holds %d frames, fewer than the plan's %d; draw them again into an empty directory",
+			ErrFramesDoNotMatchPlan, count, len(plan.Frames))
+	}
+	return count, true, nil
 }
 
 func noFramesError(ignored int) error {
@@ -199,8 +244,11 @@ func verifySingleSet(ours []FrameFile) error {
 }
 
 // verifyNumbering checks that there is one frame, and only one, for each number
-// from 0 to frameCount-1.
-func verifyNumbering(ours, foreign []FrameFile, frameCount int) error {
+// from 0 to frameCount-1. counted says the frameCount came from the frames'
+// mark; without it, frames beyond the plan are most likely a photo-pause set
+// drawn before marks carried the count, and the message says to draw them
+// again so they say how many the set holds.
+func verifyNumbering(ours, foreign []FrameFile, frameCount int, counted bool) error {
 	counts := make(map[int]int, len(ours))
 	for _, file := range ours {
 		counts[file.Index]++
@@ -231,7 +279,7 @@ func verifyNumbering(ours, foreign []FrameFile, frameCount int) error {
 		parts = append(parts, fmt.Sprintf("%d missing (%s)", len(missing), numberRanges(missing, maxNumberRanges)))
 	}
 	if len(beyond) > 0 {
-		parts = append(parts, fmt.Sprintf("%d not in the plan (%s; the plan has frames 0 to %d)", len(beyond), numberRanges(beyond, maxNumberRanges), frameCount-1))
+		parts = append(parts, fmt.Sprintf("%d beyond the set (%s; the set has frames 0 to %d)", len(beyond), numberRanges(beyond, maxNumberRanges), frameCount-1))
 	}
 	switch len(repeated) {
 	case 0:
@@ -251,6 +299,9 @@ func verifyNumbering(ours, foreign []FrameFile, frameCount int) error {
 	}
 	if len(missing) > 0 {
 		message += `; draw the missing frames with "render all"`
+	}
+	if !counted && len(beyond) > 0 {
+		message += `; the frames carry no frame count, so a set longer than the plan cannot be joined — draw them again with "render all --overwrite" so the frames say how many the set holds`
 	}
 	return fmt.Errorf("%w: %s", ErrFrameSequenceInvalid, message)
 }

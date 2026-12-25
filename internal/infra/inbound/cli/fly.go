@@ -32,6 +32,7 @@ func NewFlightCommand(
 	defaultAppearance domain.Appearance,
 	defaultOverlay domain.OverlayConfig,
 	defaultQuality domain.VideoQuality,
+	defaultPhotoConfig domain.PhotoConfig,
 	options ...RenderOption,
 ) *cobra.Command {
 	settings := newRenderSettings(options)
@@ -42,6 +43,7 @@ func NewFlightCommand(
 	var overlayBlocksFlag string
 	var baseMapFlag, elevationFlag string
 	var overwriteFlag bool
+	var photos photoFlags
 
 	cmd := &cobra.Command{
 		Use:   "fly <track-file>",
@@ -91,18 +93,24 @@ func NewFlightCommand(
 				return err
 			}
 			selection := parseSourceSelection(cmd, baseMapFlag, elevationFlag)
+			photoConfig, err := photos.config(cmd)
+			if err != nil {
+				return err
+			}
 			warnIfFramingCut(cmd.ErrOrStderr(), domain.CameraPlan{Parameters: parameters}, resolution)
 
 			request := domain.FlightRequest{
-				Parameters: parameters,
-				Resolution: resolution,
-				Appearance: appearance,
-				Overlay:    overlay,
-				Selection:  selection,
-				Quality:    quality,
-				Output:     outputFlag,
-				Keep:       keepFlag,
-				Overwrite:  overwriteFlag,
+				Parameters:  parameters,
+				Resolution:  resolution,
+				Appearance:  appearance,
+				Overlay:     overlay,
+				Selection:   selection,
+				Quality:     quality,
+				Output:      outputFlag,
+				Keep:        keepFlag,
+				Overwrite:   overwriteFlag,
+				Photos:      photos.paths,
+				PhotoConfig: photoConfig,
 			}
 
 			return runFly(cmd, settings, flightService, args[0], request)
@@ -131,6 +139,7 @@ func NewFlightCommand(
 	cmd.Flags().StringVar(&qualityFlag, "quality", defaultQuality.String(), "Quality of the video: low (fast to make, small), medium (for publishing) or high (for keeping)")
 	cmd.Flags().StringVar(&keepFlag, "keep", "", "Directory to keep the plan, the slice and the frames in, and to reuse them from on a later run (default: a temporary directory, removed at the end)")
 	cmd.Flags().BoolVar(&overwriteFlag, "overwrite", false, "Replace the video file, and any stale intermediate under --keep, if they already exist")
+	addPhotoFlags(cmd, &photos, defaultPhotoConfig)
 
 	return cmd
 }
@@ -169,6 +178,10 @@ func runFly(
 		return withAnotherDirectoryHint(err, "--keep")
 	}
 
+	printPhotoWarnings(cmd.ErrOrStderr(), summary.PhotoWarnings)
+	if summary.PhotosPlaced > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Photos: %d placed on the track\n", summary.PhotosPlaced)
+	}
 	fmt.Fprint(out, formatFlightSummary(request, summary))
 	return nil
 }

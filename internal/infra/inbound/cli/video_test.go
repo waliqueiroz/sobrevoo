@@ -119,6 +119,19 @@ func Test_VideoCommand_Args(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, 2, cli.ExitCode(err))
 	})
+
+	t.Run("should return a usage error for photo flags, which video does not take", func(t *testing.T) {
+		// given: the frames say how many the set holds in their mark, so
+		// the photos are never read again here (020-track-photos)
+		m := newVideoCommandMocks(t)
+
+		// when
+		_, _, err := executeVideoCommand(t, m, domain.VideoQualityMedium, "plan.json", "frames", "--output", "flight.mp4", "--photos", "fotos")
+
+		// then
+		require.Error(t, err)
+		assert.Equal(t, 2, cli.ExitCode(err))
+	})
 }
 
 func Test_VideoCommand_Execute(t *testing.T) {
