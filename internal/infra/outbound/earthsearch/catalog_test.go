@@ -318,3 +318,83 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		assert.ErrorIs(t, err, domain.ErrGeoDataBuildInterrupted)
 	})
 }
+
+func Test_Catalog_FindScenes_Pages(t *testing.T) {
+	scene := func(id string) string {
+		return `{"id": "` + id + `", "bbox": [-40.2, -13.9, -39.2, -12.9],
+			"properties": {"datetime": "2026-11-30T13:12:41Z", "eo:cloud_cover": 4.5},
+			"assets": {"visual": {"href": "https://example.test/` + id + `.tif"}}}`
+	}
+
+	t.Run("should follow the next page until there is none", func(t *testing.T) {
+		// given a catalog answering two pages, the first linking the second
+		var bodies []map[string]any
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			bodies = append(bodies, body)
+			w.Header().Set("Content-Type", "application/json")
+			if body["next"] == nil {
+				io.WriteString(w, `{"features": [`+scene("A")+`], "links": [
+					{"rel": "next", "method": "POST", "href": "`+server.URL+`",
+					 "body": {"collections": ["sentinel-2-l2a"], "limit": 500, "next": "token-1"}}]}`)
+				return
+			}
+			io.WriteString(w, `{"features": [`+scene("B")+`], "links": [{"rel": "root", "href": "`+server.URL+`"}]}`)
+		}))
+		t.Cleanup(server.Close)
+		catalog := NewCatalog()
+		catalog.endpoint = server.URL
+		catalog.now = func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, scenes, 2)
+		assert.Equal(t, "A", scenes[0].ID)
+		assert.Equal(t, "B", scenes[1].ID)
+		require.Len(t, bodies, 2)
+		assert.Equal(t, "token-1", bodies[1]["next"], "the second page is asked with the body the link gave")
+	})
+
+	t.Run("should not follow a next page at another address", func(t *testing.T) {
+		// given
+		catalog, requests := catalogAnswering(t, answerWith(http.StatusOK, `{"features": [`+scene("A")+`], "links": [
+			{"rel": "next", "method": "POST", "href": "https://elsewhere.example/search", "body": {"next": "token-1"}}]}`))
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		assert.Len(t, scenes, 1)
+		assert.Equal(t, 1, *requests)
+	})
+
+	t.Run("should stop at the page cap", func(t *testing.T) {
+		// given a catalog that always links one more page at its own address
+		requests := 0
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.ReadAll(r.Body)
+			requests++
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"features": [`+scene("A")+`], "links": [
+				{"rel": "next", "method": "POST", "href": "`+server.URL+`", "body": {"next": "again"}}]}`)
+		}))
+		t.Cleanup(server.Close)
+		catalog := NewCatalog()
+		catalog.endpoint = server.URL
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, maxSearchPages, requests)
+		assert.Len(t, scenes, maxSearchPages)
+	})
+}

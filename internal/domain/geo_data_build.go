@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/bits"
 	"sort"
 	"strings"
 	"time"
@@ -440,61 +441,59 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 	}
 
 	// grids caches, per scene, which points of the coverage grid its
-	// outline holds, so the pair search does not test the same outline
-	// against the same points again and again.
-	grids := make([][]bool, len(ordered))
-	gridOf := func(i int) []bool {
+	// outline holds, so the pair and mosaic searches do not test the same
+	// outline against the same points again and again.
+	grid := newCoverageGrid(area)
+	grids := make([]coverageBits, len(ordered))
+	gridOf := func(i int) coverageBits {
 		if grids[i] == nil {
-			grids[i] = ordered[i].coverageGrid(area)
+			grids[i] = ordered[i].coverageBits(grid)
 		}
 		return grids[i]
 	}
 
 	for i, scene := range ordered {
-		if scene.Footprint.ContainsBox(area) && allCovered(gridOf(i)) {
+		if scene.Footprint.ContainsBox(area) && grid.allCovered(gridOf(i)) {
 			return []SatelliteScene{scene}
 		}
 	}
-	for i := 0; i < len(ordered); i++ {
-		for j := i + 1; j < len(ordered); j++ {
+	// Pairs are only looked for among the least cloudy scenes: a large
+	// area can bring hundreds of scenes, and trying every pair of them
+	// would take far longer than the mosaic that follows.
+	candidates := min(len(ordered), maxPairCandidates)
+	for i := 0; i < candidates; i++ {
+		for j := i + 1; j < candidates; j++ {
 			if !togetherCover(ordered[i].Footprint, ordered[j].Footprint, area) {
 				continue
 			}
-			if togetherCoverGrid(gridOf(i), gridOf(j)) {
+			if grid.togetherCovered(gridOf(i), gridOf(j)) {
 				return []SatelliteScene{ordered[i], ordered[j]}
 			}
 		}
 	}
-	return mosaicScenes(ordered, gridOf)
+	return mosaicScenes(ordered, grid, gridOf)
 }
 
+// maxPairCandidates is how many of the least cloudy scenes SelectScenes
+// tries in pairs before it builds a mosaic.
+const maxPairCandidates = 50
+
 // mosaicScenes is the greedy mosaic of SelectScenes: ordered is least
-// cloudy first, and gridOf says which points of the coverage grid each
-// scene holds. It is nil when maxMosaicScenes scenes still leave a point
-// uncovered.
-func mosaicScenes(ordered []SatelliteScene, gridOf func(int) []bool) []SatelliteScene {
-	if len(ordered) == 0 {
-		return nil
-	}
-	covered := make([]bool, len(gridOf(0)))
-	uncovered := len(covered)
+// cloudy first, and gridOf says which points of grid each scene holds. It
+// is nil when maxMosaicScenes scenes still leave a point uncovered.
+func mosaicScenes(ordered []SatelliteScene, grid coverageGrid, gridOf func(int) coverageBits) []SatelliteScene {
+	covered := grid.empty()
 	var chosen []int
 	used := make([]bool, len(ordered))
-	for len(chosen) < maxMosaicScenes && uncovered > 0 {
+	for len(chosen) < maxMosaicScenes && !grid.allCovered(covered) {
 		best, bestGain := -1, 0
 		for i := range ordered {
 			if used[i] {
 				continue
 			}
-			gain := 0
-			for point, holds := range gridOf(i) {
-				if holds && !covered[point] {
-					gain++
-				}
-			}
 			// ordered is least cloudy first, so only a strictly larger gain
 			// takes the place of the scene already found
-			if gain > bestGain {
+			if gain := covered.gain(gridOf(i)); gain > bestGain {
 				best, bestGain = i, gain
 			}
 		}
@@ -503,14 +502,9 @@ func mosaicScenes(ordered []SatelliteScene, gridOf func(int) []bool) []Satellite
 		}
 		used[best] = true
 		chosen = append(chosen, best)
-		for point, holds := range gridOf(best) {
-			if holds && !covered[point] {
-				covered[point] = true
-				uncovered--
-			}
-		}
+		covered.add(gridOf(best))
 	}
-	if uncovered > 0 {
+	if !grid.allCovered(covered) {
 		return nil
 	}
 	sort.Ints(chosen)
@@ -521,28 +515,122 @@ func mosaicScenes(ordered []SatelliteScene, gridOf func(int) []bool) []Satellite
 	return mosaic
 }
 
-// coverageGridIntervals is how many steps the coverage grid of an area is
-// cut into, on each axis: every grid point, the corners and edges of the
-// area included, has to fall inside the outline for the scene to cover the
-// area. The step is fine enough that a footprint edge crossing the area
-// leaves grid points outside — a gap narrower than one step of the grid
-// (under a hundred meters on a typical build area) is the most that can
-// slip through, at the very edge of the imagery.
-const coverageGridIntervals = 128
+// The coverage grid of an area is cut into steps of about
+// coverageGridStepMeters on each axis, and every grid point, the corners
+// and edges of the area included, has to fall inside the outlines for the
+// scenes to cover the area. A footprint edge crossing the area leaves grid
+// points outside it, so the most that can slip through is a gap narrower
+// than one step, at the very edge of the imagery. The number of steps on
+// an axis is held between minCoverageGridIntervals, so a small area is
+// still tested closely, and maxCoverageGridIntervals, which bounds the
+// cost: at the largest area a build makes (about 316 km on a side) a step
+// is about 310 m.
+const (
+	coverageGridStepMeters   = 250
+	minCoverageGridIntervals = 128
+	maxCoverageGridIntervals = 1024
+)
 
-// coverageGrid says, for each point of the grid over area, whether the
-// outline of the scene holds it.
-func (s SatelliteScene) coverageGrid(area BoundingBox) []bool {
-	points := coverageGridIntervals + 1
-	grid := make([]bool, points*points)
-	for row := 0; row < points; row++ {
-		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/coverageGridIntervals
-		for column := 0; column < points; column++ {
-			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/coverageGridIntervals
-			grid[row*points+column] = s.coversPoint(latitude, longitude)
+// coverageGrid is the grid of points coverage is tested on: rows+1 by
+// columns+1 points, evenly spread over area.
+type coverageGrid struct {
+	area          BoundingBox
+	rows, columns int
+}
+
+func newCoverageGrid(area BoundingBox) coverageGrid {
+	width, height := area.Extent()
+	intervals := func(kilometers float64) int {
+		n := int(math.Ceil(kilometers * 1000 / coverageGridStepMeters))
+		return min(maxCoverageGridIntervals, max(minCoverageGridIntervals, n))
+	}
+	return coverageGrid{area: area, rows: intervals(height), columns: intervals(width)}
+}
+
+func (g coverageGrid) points() int {
+	return (g.rows + 1) * (g.columns + 1)
+}
+
+// coverageBits says, one bit per point of a coverageGrid, which points are
+// held.
+type coverageBits []uint64
+
+func (g coverageGrid) empty() coverageBits {
+	return make(coverageBits, (g.points()+63)/64)
+}
+
+func (b coverageBits) set(point int) {
+	b[point/64] |= 1 << (point % 64)
+}
+
+// add marks as held every point other holds.
+func (b coverageBits) add(other coverageBits) {
+	for i := range b {
+		b[i] |= other[i]
+	}
+}
+
+// gain is how many points other holds that b does not.
+func (b coverageBits) gain(other coverageBits) int {
+	count := 0
+	for i := range b {
+		count += bits.OnesCount64(other[i] &^ b[i])
+	}
+	return count
+}
+
+// allCovered reports whether every point of the grid is held.
+func (g coverageGrid) allCovered(held coverageBits) bool {
+	return g.count(held, nil) == g.points()
+}
+
+// togetherCovered reports whether every point of the grid is held by at
+// least one of the two.
+func (g coverageGrid) togetherCovered(first, second coverageBits) bool {
+	return g.count(first, second) == g.points()
+}
+
+// count is how many points of the grid first, or second when not nil,
+// holds.
+func (g coverageGrid) count(first, second coverageBits) int {
+	count := 0
+	for i := range first {
+		word := first[i]
+		if second != nil {
+			word |= second[i]
+		}
+		count += bits.OnesCount64(word)
+	}
+	return count
+}
+
+// coverageBits says which points of grid the outline of the scene holds.
+// Only the rows and columns inside the scene's bounding box are tested
+// against the outline: most of a large area lies outside any one scene.
+func (s SatelliteScene) coverageBits(grid coverageGrid) coverageBits {
+	held := grid.empty()
+	area := grid.area
+	latitudeStep := (area.MaxLatitude - area.MinLatitude) / float64(grid.rows)
+	longitudeStep := (area.MaxLongitude - area.MinLongitude) / float64(grid.columns)
+	firstRow, lastRow, firstColumn, lastColumn := 0, grid.rows, 0, grid.columns
+	if s.Footprint != (BoundingBox{}) && !s.Footprint.CrossesAntimeridian && latitudeStep > 0 && longitudeStep > 0 {
+		// one step of slack on each side, so rounding never drops a point
+		// on the edge of the box
+		firstRow = max(firstRow, int(math.Floor((s.Footprint.MinLatitude-area.MinLatitude)/latitudeStep))-1)
+		lastRow = min(lastRow, int(math.Ceil((s.Footprint.MaxLatitude-area.MinLatitude)/latitudeStep))+1)
+		firstColumn = max(firstColumn, int(math.Floor((s.Footprint.MinLongitude-area.MinLongitude)/longitudeStep))-1)
+		lastColumn = min(lastColumn, int(math.Ceil((s.Footprint.MaxLongitude-area.MinLongitude)/longitudeStep))+1)
+	}
+	for row := firstRow; row <= lastRow; row++ {
+		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/float64(grid.rows)
+		for column := firstColumn; column <= lastColumn; column++ {
+			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/float64(grid.columns)
+			if s.coversPoint(latitude, longitude) {
+				held.set(row*(grid.columns+1) + column)
+			}
 		}
 	}
-	return grid
+	return held
 }
 
 // coversPoint reports whether the outline of the scene holds the point,
@@ -580,9 +668,6 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 	inside := false
 	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
 		from, to := ring[j], ring[i]
-		if onSegment(from, to, latitude, longitude) {
-			return true
-		}
 		if (from.Latitude > latitude) != (to.Latitude > latitude) {
 			crossing := from.Longitude +
 				(latitude-from.Latitude)/(to.Latitude-from.Latitude)*(to.Longitude-from.Longitude)
@@ -591,7 +676,17 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 			}
 		}
 	}
-	return inside
+	if inside {
+		return true
+	}
+	// the ray cast leaves the boundary to chance, so a point it puts
+	// outside is checked against every edge
+	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
+		if onSegment(ring[j], ring[i], latitude, longitude) {
+			return true
+		}
+	}
+	return false
 }
 
 // onSegment reports whether the point lies on the segment from–to, within
@@ -599,37 +694,18 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 // the tolerance only has to absorb their rounding.
 func onSegment(from, to Coordinate, latitude, longitude float64) bool {
 	const tolerance = 1e-9 // degrees, about a tenth of a millimeter
+	// the box of the segment first: it is cheap, and rules out nearly
+	// every segment of a ring for any one point
+	if latitude < min(from.Latitude, to.Latitude)-tolerance ||
+		latitude > max(from.Latitude, to.Latitude)+tolerance ||
+		longitude < min(from.Longitude, to.Longitude)-tolerance ||
+		longitude > max(from.Longitude, to.Longitude)+tolerance {
+		return false
+	}
 	cross := (longitude-from.Longitude)*(to.Latitude-from.Latitude) -
 		(latitude-from.Latitude)*(to.Longitude-from.Longitude)
 	length := math.Hypot(to.Longitude-from.Longitude, to.Latitude-from.Latitude)
-	if length == 0 || math.Abs(cross)/length > tolerance {
-		return false
-	}
-	return latitude >= math.Min(from.Latitude, to.Latitude)-tolerance &&
-		latitude <= math.Max(from.Latitude, to.Latitude)+tolerance &&
-		longitude >= math.Min(from.Longitude, to.Longitude)-tolerance &&
-		longitude <= math.Max(from.Longitude, to.Longitude)+tolerance
-}
-
-// allCovered reports whether every point of the grid is covered.
-func allCovered(grid []bool) bool {
-	for _, covered := range grid {
-		if !covered {
-			return false
-		}
-	}
-	return true
-}
-
-// togetherCoverGrid reports whether every point of the grid is covered by
-// at least one of the two grids.
-func togetherCoverGrid(first, second []bool) bool {
-	for i := range first {
-		if !first[i] && !second[i] {
-			return false
-		}
-	}
-	return true
+	return length != 0 && math.Abs(cross)/length <= tolerance
 }
 
 // togetherCover reports whether two footprints together cover area. The

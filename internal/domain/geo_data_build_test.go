@@ -896,3 +896,58 @@ func Test_SelectScenes_Mosaic(t *testing.T) {
 		assert.Equal(t, []domain.SatelliteScene{whole}, selected)
 	})
 }
+
+func Test_SelectScenes_CoverageGrid(t *testing.T) {
+	t.Run("should not take a scene whose diagonal edge cuts a corner of a large area by about a kilometer", func(t *testing.T) {
+		// given a 3 by 3 degree area and a scene whose outline is the area
+		// grown a degree on every side, but with its south-western corner
+		// cut by a diagonal edge that leaves a triangle of the area, with
+		// legs of about 1 km, outside it
+		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 3, MinLongitude: 0, MaxLongitude: 3}
+		cut := 1.0 / 111.32 // about 1 km in degrees
+		scene := domain.SatelliteScene{
+			ID: "CUT", CloudCoverPercent: 1,
+			Footprint: domain.BoundingBox{MinLatitude: -1, MaxLatitude: 4, MinLongitude: -1, MaxLongitude: 4},
+			// the edge from (cut+1, -1) to (-1, cut+1) is the line where
+			// latitude + longitude = cut: the triangle of the area below it,
+			// at the (0, 0) corner, has no imagery
+			Outline: []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+				{Latitude: cut + 1, Longitude: -1}, {Latitude: 4, Longitude: -1}, {Latitude: 4, Longitude: 4},
+				{Latitude: -1, Longitude: 4}, {Latitude: -1, Longitude: cut + 1},
+			}}},
+		}
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{scene}, area)
+
+		// then
+		assert.Nil(t, selected, "a gap of about a kilometer at a corner must not pass as covered")
+	})
+}
+
+func Benchmark_SelectScenes_500ScenesWithoutPair(b *testing.B) {
+	// 500 scenes of one degree square over a 3 by 3 degree area: no one
+	// scene and no pair covers it, so the selection goes all the way to the
+	// mosaic
+	area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 3, MinLongitude: 0, MaxLongitude: 3}
+	var scenes []domain.SatelliteScene
+	for i := 0; i < 500; i++ {
+		row, column := (i/3)%3, i%3
+		latitude, longitude := float64(row), float64(column)
+		scenes = append(scenes, domain.SatelliteScene{
+			ID:                fmt.Sprintf("S%03d", i),
+			CloudCoverPercent: float64(i % 20),
+			Footprint:         domain.BoundingBox{MinLatitude: latitude, MaxLatitude: latitude + 1, MinLongitude: longitude, MaxLongitude: longitude + 1},
+			Outline: []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+				{Latitude: latitude, Longitude: longitude}, {Latitude: latitude + 1, Longitude: longitude},
+				{Latitude: latitude + 1, Longitude: longitude + 1}, {Latitude: latitude, Longitude: longitude + 1},
+			}}},
+		})
+	}
+	b.ResetTimer()
+	for range b.N {
+		if selected := domain.SelectScenes(scenes, area); len(selected) == 0 {
+			b.Fatal("the mosaic should cover the area")
+		}
+	}
+}
