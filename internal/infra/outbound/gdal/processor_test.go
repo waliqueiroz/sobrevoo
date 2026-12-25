@@ -267,6 +267,24 @@ func Test_Processor_WarpImagery(t *testing.T) {
 		assert.Equal(t, []string{destination}, leftovers, "no temporary or sidecar file is left behind")
 	})
 
+	t.Run("should hand the scenes to gdalwarp cloudiest first, so the least cloudy paints on top", func(t *testing.T) {
+		// given the scenes in preference order, least cloudy first
+		processor, log := fakeGDAL(t)
+		destination := filepath.Join(t.TempDir(), "canvas.png")
+		clearer := domain.SatelliteScene{ID: "clearer", ImageURL: "https://example.test/clearer.tif", CloudCoverPercent: 2}
+		cloudier := domain.SatelliteScene{ID: "cloudier", ImageURL: "https://example.test/cloudier.tif", CloudCoverPercent: 18}
+
+		// when
+		err := processor.WarpImagery(context.Background(), []domain.SatelliteScene{clearer, cloudier}, testArea, destination)
+
+		// then gdalwarp paints its inputs in order, so the clearer scene
+		// must be the last input to win where the two overlap
+		require.NoError(t, err)
+		call := calls(t, log)[0]
+		assert.Equal(t, "/vsicurl/https://example.test/cloudier.tif", call[len(call)-3])
+		assert.Equal(t, "/vsicurl/https://example.test/clearer.tif", call[len(call)-2])
+	})
+
 	t.Run("should cap the canvas side at 10000 pixels for a large area", func(t *testing.T) {
 		// given
 		processor, log := fakeGDAL(t)

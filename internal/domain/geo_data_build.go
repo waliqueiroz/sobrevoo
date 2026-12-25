@@ -54,7 +54,9 @@ type RasterProcessor interface {
 
 	// WarpImagery downloads the imagery of scenes (mosaicking them when
 	// there are two) and warps it onto the Web Mercator canvas of area,
-	// writing a PNG to destination.
+	// writing a PNG to destination. The scenes come in preference order —
+	// SelectScenes returns the least cloudy first — and where two of them
+	// overlap, the earlier (less cloudy) one is what shows.
 	WarpImagery(ctx context.Context, scenes []SatelliteScene, area BoundingBox, destination string) error
 
 	// Hillshade shades the elevation file at elevationPath and warps the

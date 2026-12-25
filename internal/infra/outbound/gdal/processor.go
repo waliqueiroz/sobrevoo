@@ -151,7 +151,10 @@ func parseVersion(output []byte) (version string, major int, ok bool) {
 // area as one PNG. With two scenes gdalwarp mosaics them; a scene's black
 // border outside its footprint is declared no-data, so it never paints over
 // what the other scene covers (a truly black pixel of imagery is painted
-// black again by the empty canvas, so nothing is lost).
+// black again by the empty canvas, so nothing is lost). gdalwarp paints
+// its inputs in order, each over the previous, so the scenes — which come
+// least cloudy first — are handed over in reverse: the least cloudy one
+// paints last and wins where the two overlap.
 func (p Processor) WarpImagery(ctx context.Context, scenes []domain.SatelliteScene, area domain.BoundingBox, destination string) error {
 	if len(scenes) == 0 {
 		return fmt.Errorf("%w: no scene was given to warp", domain.ErrNoSceneFound)
@@ -170,11 +173,11 @@ func (p Processor) WarpImagery(ctx context.Context, scenes []domain.SatelliteSce
 		"-srcnodata", "0",
 		"-of", "PNG",
 	}
-	for _, scene := range scenes {
-		if scene.ImageURL == "" {
-			return fmt.Errorf("%w: scene %q has no imagery address", domain.ErrGeoDataBuildFailed, scene.ID)
+	for i := len(scenes) - 1; i >= 0; i-- {
+		if scenes[i].ImageURL == "" {
+			return fmt.Errorf("%w: scene %q has no imagery address", domain.ErrGeoDataBuildFailed, scenes[i].ID)
 		}
-		arguments = append(arguments, "/vsicurl/"+scene.ImageURL)
+		arguments = append(arguments, "/vsicurl/"+scenes[i].ImageURL)
 	}
 
 	return p.publish(ctx, destination, func(temporary string) error {
