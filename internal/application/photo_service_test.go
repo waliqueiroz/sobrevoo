@@ -1,0 +1,80 @@
+package application_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"github.com/waliqueiroz/sobrevoo/internal/application"
+	"github.com/waliqueiroz/sobrevoo/internal/domain"
+	"github.com/waliqueiroz/sobrevoo/internal/domain/mockdomain"
+)
+
+func Test_photoService_Load(t *testing.T) {
+	start := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	frames := make([]domain.CameraFrame, 60)
+	for i := range frames {
+		frames[i] = domain.CameraFrame{Index: i, ActivityElapsed: time.Duration(i) * time.Second}
+	}
+	duration := 2 * time.Second
+	plan := domain.NewCameraPlan(
+		domain.PlanParameters{Duration: &duration, FrameRate: 30},
+		domain.DurationModeExplicit, domain.TimeReferenceClock, "", frames, nil, true,
+	)
+	plan.ActivityStart = &start
+
+	t.Run("should place the read photos and join the warnings", func(t *testing.T) {
+		// given
+		reader := mockdomain.NewMockPhotoReader(gomock.NewController(t))
+		reader.EXPECT().Read([]string{"fotos"}).Return(
+			[]domain.Photo{{Name: "a.jpg", TakenAt: start.Add(10 * time.Second)}},
+			[]domain.PhotoWarning{{Name: "b.jpg", Reason: "no EXIF time"}},
+			nil,
+		)
+		service := application.NewPhotoService(reader)
+
+		// when
+		set, warnings, err := service.Load(plan, []string{"fotos"}, domain.DefaultPhotoConfig())
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, set.Placed, 1)
+		assert.Equal(t, 10, set.Placed[0].FrameIndex)
+		require.Len(t, warnings, 1)
+	})
+
+	t.Run("should read nothing when no path is given", func(t *testing.T) {
+		// given: a reader with no expectation — any call fails the test
+		service := application.NewPhotoService(mockdomain.NewMockPhotoReader(gomock.NewController(t)))
+
+		// when
+		set, warnings, err := service.Load(plan, nil, domain.PhotoConfig{})
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, set.Empty())
+		assert.Empty(t, warnings)
+	})
+
+	t.Run("should refuse an invalid config before reading", func(t *testing.T) {
+		service := application.NewPhotoService(mockdomain.NewMockPhotoReader(gomock.NewController(t)))
+
+		_, _, err := service.Load(plan, []string{"fotos"}, domain.PhotoConfig{Mode: "freeze"})
+
+		assert.ErrorIs(t, err, domain.ErrInvalidPhotoOptions)
+	})
+
+	t.Run("should pass a reader error through", func(t *testing.T) {
+		reader := mockdomain.NewMockPhotoReader(gomock.NewController(t))
+		reader.EXPECT().Read(gomock.Any()).Return(nil, nil, errors.New("no such directory"))
+		service := application.NewPhotoService(reader)
+
+		_, _, err := service.Load(plan, []string{"nada"}, domain.DefaultPhotoConfig())
+
+		assert.ErrorContains(t, err, "no such directory")
+	})
+}

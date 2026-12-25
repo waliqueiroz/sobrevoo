@@ -144,6 +144,12 @@ func ExitCode(err error) int {
 		return 64
 	case errors.Is(err, domain.ErrGeoDataBuildFailed):
 		return 65
+	case errors.Is(err, domain.ErrInvalidPhotoOptions):
+		return 66
+	case errors.Is(err, domain.ErrPhotosRequireClock):
+		return 67
+	case errors.Is(err, domain.ErrPhotoPathInvalid):
+		return 68
 	default:
 		// Anything else (file-open I/O errors, malformed-but-recognized
 		// content, CLI usage errors not already handled by Cobra itself) is

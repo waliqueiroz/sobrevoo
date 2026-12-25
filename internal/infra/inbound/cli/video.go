@@ -21,12 +21,15 @@ import (
 func NewVideoCommand(
 	cameraPlanService application.CameraPlanService,
 	videoService application.VideoService,
+	photoService application.PhotoService,
 	defaultQuality domain.VideoQuality,
+	defaultPhotoConfig domain.PhotoConfig,
 	options ...RenderOption,
 ) *cobra.Command {
 	settings := newRenderSettings(options)
 	var outputFlag, qualityFlag string
 	var overwriteFlag bool
+	var photos photoFlags
 
 	cmd := &cobra.Command{
 		Use:   "video <plan-file> <frames-directory>",
@@ -56,7 +59,7 @@ func NewVideoCommand(
 				return newUsageError(fmt.Errorf("--quality %w", err))
 			}
 
-			return runVideo(cmd, settings, cameraPlanService, videoService, args[0], domain.VideoRequest{
+			return runVideo(cmd, settings, cameraPlanService, videoService, photoService, args[0], photos, domain.VideoRequest{
 				Directory: args[1],
 				Output:    outputFlag,
 				Quality:   quality,
@@ -69,6 +72,7 @@ func NewVideoCommand(
 	cmd.Flags().StringVar(&outputFlag, "output", "", "Video file to write (required)")
 	cmd.Flags().StringVar(&qualityFlag, "quality", defaultQuality.String(), "Quality of the video: low (fast to make, small), medium (for publishing) or high (for keeping)")
 	cmd.Flags().BoolVar(&overwriteFlag, "overwrite", false, "Replace the video file if it already exists")
+	addPhotoFlags(cmd, &photos, defaultPhotoConfig)
 
 	return cmd
 }
@@ -78,12 +82,24 @@ func runVideo(
 	settings renderSettings,
 	cameraPlanService application.CameraPlanService,
 	videoService application.VideoService,
+	photoService application.PhotoService,
 	planPath string,
+	photos photoFlags,
 	request domain.VideoRequest,
 ) error {
 	plan, err := cameraPlanService.Load(planPath)
 	if err != nil {
 		return err
+	}
+
+	// The photo flags here only say how many frames the set holds: in
+	// pause mode the frozen instants are frames beyond the plan's own.
+	if len(photos.paths) > 0 {
+		set, err := loadPhotos(cmd, photoService, plan, photos)
+		if err != nil {
+			return err
+		}
+		request.FrameCount = len(domain.PhotoTimeline(plan, set.Placed, set.Config))
 	}
 
 	// Ctrl+C, or a request to stop, ends the encoding in an orderly way: the

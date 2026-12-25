@@ -19,21 +19,26 @@ import (
 type videoCommandMocks struct {
 	planService  *mockapplication.MockCameraPlanService
 	videoService *mockapplication.MockVideoService
+	photoService *mockapplication.MockPhotoService
 }
 
 func newVideoCommandMocks(t *testing.T) videoCommandMocks {
 	t.Helper()
 	mockCtrl := gomock.NewController(t)
-	return videoCommandMocks{
+	m := videoCommandMocks{
 		planService:  mockapplication.NewMockCameraPlanService(mockCtrl),
 		videoService: mockapplication.NewMockVideoService(mockCtrl),
+		photoService: mockapplication.NewMockPhotoService(mockCtrl),
 	}
+	m.photoService.EXPECT().Load(gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(domain.PhotoSet{}, nil, nil).AnyTimes()
+	return m
 }
 
 func executeVideoCommand(t *testing.T, m videoCommandMocks, defaultQuality domain.VideoQuality, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
-	cmd := cli.NewVideoCommand(m.planService, m.videoService, defaultQuality)
+	cmd := cli.NewVideoCommand(m.planService, m.videoService, m.photoService, defaultQuality, domain.DefaultPhotoConfig())
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)

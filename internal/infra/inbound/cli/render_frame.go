@@ -22,15 +22,18 @@ func NewRenderFrameCommand(
 	cameraPlanService application.CameraPlanService,
 	geoSliceService application.GeoSliceService,
 	frameService application.FrameService,
+	photoService application.PhotoService,
 	defaultResolution domain.Resolution,
 	defaultAppearance domain.Appearance,
 	defaultOverlay domain.OverlayConfig,
+	defaultPhotoConfig domain.PhotoConfig,
 ) *cobra.Command {
 	var numberFlag, outputFlag, resolutionFlag string
 	var trailColorFlag, trailWidthFlag, markerColorFlag, markerRadiusFlag, backgroundColorFlag string
 	var overlaysFlag bool
 	var overlayBlocksFlag string
 	var overwriteFlag bool
+	var photos photoFlags
 
 	cmd := &cobra.Command{
 		Use:   "frame <plan-file> <slice-file>",
@@ -66,7 +69,7 @@ func NewRenderFrameCommand(
 				return err
 			}
 
-			return runRenderFrame(cmd, cameraPlanService, geoSliceService, frameService, args[0], args[1], numberFlag, outputFlag, overwriteFlag, resolution, appearance, overlay)
+			return runRenderFrame(cmd, cameraPlanService, geoSliceService, frameService, photoService, args[0], args[1], numberFlag, outputFlag, overwriteFlag, resolution, appearance, overlay, photos)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return newUsageError(err) })
@@ -82,6 +85,7 @@ func NewRenderFrameCommand(
 	cmd.Flags().BoolVar(&overlaysFlag, "overlays", defaultOverlay.Enabled, overlaysUsage)
 	cmd.Flags().StringVar(&overlayBlocksFlag, "overlay-blocks", formatOverlayBlocks(defaultOverlay), overlayBlocksUsage)
 	cmd.Flags().BoolVar(&overwriteFlag, "overwrite", false, "Replace the file if it already exists")
+	addPhotoFlags(cmd, &photos, defaultPhotoConfig)
 
 	return cmd
 }
@@ -91,11 +95,13 @@ func runRenderFrame(
 	cameraPlanService application.CameraPlanService,
 	geoSliceService application.GeoSliceService,
 	frameService application.FrameService,
+	photoService application.PhotoService,
 	planPath, slicePath, numberText, outputPath string,
 	overwrite bool,
 	resolution domain.Resolution,
 	appearance domain.Appearance,
 	overlay domain.OverlayConfig,
+	photos photoFlags,
 ) error {
 	plan, err := cameraPlanService.Load(planPath)
 	if err != nil {
@@ -108,6 +114,11 @@ func runRenderFrame(
 	}
 
 	warnIfFramingCut(cmd.ErrOrStderr(), plan, resolution)
+
+	photoSet, err := loadPhotos(cmd, photoService, plan, photos)
+	if err != nil {
+		return err
+	}
 
 	slice, err := geoSliceService.Load(slicePath)
 	if err != nil {
@@ -124,6 +135,7 @@ func runRenderFrame(
 		Appearance: appearance,
 		Overlay:    overlay,
 		Overwrite:  overwrite,
+		Photos:     photoSet,
 	})
 	if err != nil {
 		return err

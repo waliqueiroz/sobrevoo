@@ -41,7 +41,7 @@ func executeFlyCommand(t *testing.T, flightService *mockapplication.MockFlightSe
 	t.Helper()
 
 	parameters, resolution, appearance, overlay, quality := flightDefaults()
-	cmd := cli.NewFlightCommand(flightService, parameters, resolution, appearance, overlay, quality)
+	cmd := cli.NewFlightCommand(flightService, parameters, resolution, appearance, overlay, quality, domain.DefaultPhotoConfig())
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
@@ -223,12 +223,13 @@ func Test_FlightCommand_Parameters(t *testing.T) {
 		// given
 		m := newFlightCommandMocks(t)
 		m.EXPECT().Fly(gomock.Any(), gomock.Any(), domain.FlightRequest{
-			Parameters: func() domain.PlanParameters { p, _, _, _, _ := flightDefaults(); return p }(),
-			Resolution: domain.Resolution{Width: 640, Height: 360},
-			Appearance: func() domain.Appearance { _, _, a, _, _ := flightDefaults(); return a }(),
-			Overlay:    func() domain.OverlayConfig { _, _, _, o, _ := flightDefaults(); return o }(),
-			Quality:    domain.VideoQualityMedium,
-			Output:     "flight.mp4",
+			Parameters:  func() domain.PlanParameters { p, _, _, _, _ := flightDefaults(); return p }(),
+			Resolution:  domain.Resolution{Width: 640, Height: 360},
+			Appearance:  func() domain.Appearance { _, _, a, _, _ := flightDefaults(); return a }(),
+			Overlay:     func() domain.OverlayConfig { _, _, _, o, _ := flightDefaults(); return o }(),
+			Quality:     domain.VideoQualityMedium,
+			Output:      "flight.mp4",
+			PhotoConfig: domain.DefaultPhotoConfig(),
 		}, gomock.Any()).Return(aFlight(), nil)
 
 		// when
@@ -436,7 +437,7 @@ func Test_FlightCommand_Execute(t *testing.T) {
 		m := newFlightCommandMocks(t)
 		parameters, resolution, appearance, overlay, quality := flightDefaults()
 		m.EXPECT().Fly(gomock.Any(), gomock.Any(), domain.FlightRequest{
-			Parameters: parameters, Resolution: resolution, Appearance: appearance, Overlay: overlay, Quality: quality, Output: "flight.mp4", Overwrite: false,
+			Parameters: parameters, Resolution: resolution, Appearance: appearance, Overlay: overlay, Quality: quality, Output: "flight.mp4", Overwrite: false, PhotoConfig: domain.DefaultPhotoConfig(),
 		}, gomock.Any()).Return(aFlight(), nil)
 
 		// when

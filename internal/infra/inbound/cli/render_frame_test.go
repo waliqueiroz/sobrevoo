@@ -26,16 +26,21 @@ type renderCommandMocks struct {
 	planService  *mockapplication.MockCameraPlanService
 	sliceService *mockapplication.MockGeoSliceService
 	frameService *mockapplication.MockFrameService
+	photoService *mockapplication.MockPhotoService
 }
 
 func newRenderCommandMocks(t *testing.T) renderCommandMocks {
 	t.Helper()
 	mockCtrl := gomock.NewController(t)
-	return renderCommandMocks{
+	m := renderCommandMocks{
 		planService:  mockapplication.NewMockCameraPlanService(mockCtrl),
 		sliceService: mockapplication.NewMockGeoSliceService(mockCtrl),
 		frameService: mockapplication.NewMockFrameService(mockCtrl),
+		photoService: mockapplication.NewMockPhotoService(mockCtrl),
 	}
+	m.photoService.EXPECT().Load(gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(domain.PhotoSet{}, nil, nil).AnyTimes()
+	return m
 }
 
 // planOfFrames is a plan of n frames for a vertical video, the shape of the
@@ -52,7 +57,7 @@ func planOfFrames(n int) domain.CameraPlan {
 func executeRenderFrameCommand(t *testing.T, m renderCommandMocks, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
-	cmd := cli.NewRenderFrameCommand(m.planService, m.sliceService, m.frameService, defaultResolution, defaultAppearance, defaultOverlay)
+	cmd := cli.NewRenderFrameCommand(m.planService, m.sliceService, m.frameService, m.photoService, defaultResolution, defaultAppearance, defaultOverlay, domain.DefaultPhotoConfig())
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)

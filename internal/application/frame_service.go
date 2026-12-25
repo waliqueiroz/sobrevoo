@@ -72,17 +72,23 @@ func (s *frameService) DrawFrame(ctx context.Context, plan domain.CameraPlan, sl
 		return finish(err)
 	}
 
-	scene, err := domain.NewScene(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay)
+	scene, err := domain.NewSceneWithPhotos(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
 	if err != nil {
 		return finish(err)
 	}
 
-	image, stats, err := scene.Render(ctx, plan, request.Number, request.Resolution)
+	output := domain.OutputFrame{PlanIndex: request.Number}
+	if !request.Photos.Empty() && request.Number >= 0 && request.Number < len(plan.Frames) {
+		overlayConfig := request.Photos.Config
+		overlayConfig.Mode = domain.PhotoModeOverlay
+		output = domain.PhotoTimeline(plan, request.Photos.Placed, overlayConfig)[request.Number]
+	}
+	image, stats, err := scene.RenderOutput(ctx, plan, output, request.Resolution)
 	if err != nil {
 		return finish(interruption(ctx, &summary, err))
 	}
 
-	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay)
+	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
 	if err := s.exporter.Export(image, mark, request.Path, request.Overwrite); err != nil {
 		return finish(err)
 	}
@@ -93,7 +99,8 @@ func (s *frameService) DrawFrame(ctx context.Context, plan domain.CameraPlan, sl
 
 func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, slice domain.GeoSlice, request domain.FrameSetRequest, progress func(domain.RenderProgress)) (domain.RenderSummary, error) {
 	started := time.Now()
-	summary := domain.RenderSummary{Requested: len(plan.Frames), Resolution: request.Resolution}
+	timeline := domain.PhotoTimeline(plan, request.Photos.Placed, request.Photos.Config)
+	summary := domain.RenderSummary{Requested: len(timeline), Resolution: request.Resolution}
 	finish := func(err error) (domain.RenderSummary, error) {
 		summary.Elapsed = time.Since(started)
 		return summary, err
@@ -108,8 +115,8 @@ func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, s
 		return finish(err)
 	}
 
-	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay)
-	work, err := directory.Plan(mark.SetID, len(plan.Frames), request.Overwrite)
+	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
+	work, err := directory.Plan(mark.SetID, len(timeline), request.Overwrite)
 	if err != nil {
 		return finish(err)
 	}
@@ -127,13 +134,13 @@ func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, s
 	if len(work.Draw) == 0 {
 		return finish(nil)
 	}
-	scene, err := domain.NewScene(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay)
+	scene, err := domain.NewSceneWithPhotos(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
 	if err != nil {
 		return finish(err)
 	}
 
 	for _, index := range work.Draw {
-		image, stats, err := scene.Render(ctx, plan, index, request.Resolution)
+		image, stats, err := scene.RenderOutput(ctx, plan, timeline[index], request.Resolution)
 		if err != nil {
 			return finish(interruption(ctx, &summary, err))
 		}

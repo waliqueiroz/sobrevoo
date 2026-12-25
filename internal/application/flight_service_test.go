@@ -23,6 +23,7 @@ type flightMocks struct {
 	geoSliceService   *mockapplication.MockGeoSliceService
 	frameService      *mockapplication.MockFrameService
 	videoService      *mockapplication.MockVideoService
+	photoService      *mockapplication.MockPhotoService
 	workspace         *mockdomain.MockWorkspace
 	service           application.FlightService
 }
@@ -35,9 +36,12 @@ func newFlightMocks(t *testing.T) flightMocks {
 		geoSliceService:   mockapplication.NewMockGeoSliceService(mockCtrl),
 		frameService:      mockapplication.NewMockFrameService(mockCtrl),
 		videoService:      mockapplication.NewMockVideoService(mockCtrl),
+		photoService:      mockapplication.NewMockPhotoService(mockCtrl),
 		workspace:         mockdomain.NewMockWorkspace(mockCtrl),
 	}
-	m.service = application.NewFlightService(m.cameraPlanService, m.geoSliceService, m.frameService, m.videoService, m.workspace)
+	m.photoService.EXPECT().Load(gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(domain.PhotoSet{}, nil, nil).AnyTimes()
+	m.service = application.NewFlightService(m.cameraPlanService, m.geoSliceService, m.frameService, m.videoService, m.photoService, m.workspace)
 	return m
 }
 
