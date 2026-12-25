@@ -66,6 +66,53 @@ func (m videoMocks) exports(size int64) *gomock.Call {
 		})
 }
 
+func Test_videoService_Assemble_PhotoPauseSet(t *testing.T) {
+	t.Run("should join the frames the mark counts, longer than the plan, without any photo flag", func(t *testing.T) {
+		// given: a 20-frame plan and an 80-frame set saying it holds 80
+		plan := framesPlan(20)
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(videoResolution).WithPlanID(plan.ID()).WithFrameCount(80).
+			WithOursFrames(0, 79, "the-set").Build()
+		m := newVideoMocks(t)
+		m.repository.EXPECT().List("/tmp/frames").Return(directory, nil)
+		m.exporter.EXPECT().Check("/tmp/flight.mp4", false).Return(nil)
+		m.encoder.EXPECT().Probe(gomock.Any()).Return(anEncoder, nil)
+		m.exports(1234)
+		var asked domain.EncodeJob
+		m.encoder.EXPECT().Encode(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, job domain.EncodeJob, _ func(int)) error {
+				asked = job
+				return nil
+			})
+
+		// when
+		summary, err := m.service.Assemble(context.Background(), plan, videoRequest(), nil)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 80, asked.Frames)
+		assert.Equal(t, 80, summary.Frames)
+		assert.Equal(t, 80, summary.Encoded)
+	})
+
+	t.Run("should refuse a pause set cut short at the tail", func(t *testing.T) {
+		// given
+		plan := framesPlan(20)
+		directory := builddomain.NewFrameDirectoryBuilder().
+			WithResolution(videoResolution).WithPlanID(plan.ID()).WithFrameCount(80).
+			WithOursFrames(0, 49, "the-set").Build()
+		m := newVideoMocks(t)
+		m.repository.EXPECT().List("/tmp/frames").Return(directory, nil)
+
+		// when
+		_, err := m.service.Assemble(context.Background(), plan, videoRequest(), nil)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFrameSequenceInvalid)
+		assert.ErrorContains(t, err, "30 missing (50-79)")
+	})
+}
+
 func Test_videoService_Assemble(t *testing.T) {
 	plan := framesPlan(380)
 
@@ -165,7 +212,7 @@ func Test_videoService_Assemble(t *testing.T) {
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrFrameDirectoryInvalid)
-		assert.Equal(t, 380, summary.Frames, "the summary says what is known even when it fails")
+		assert.Equal(t, 0, summary.Frames, "the count is read off the frames, which could not be listed")
 	})
 
 	t.Run("should return the error of the encoder not being there as it is, without exporting anything", func(t *testing.T) {

@@ -49,7 +49,7 @@ func Test_CameraPlanExporter_Export(t *testing.T) {
 
 		// then
 		text := string(content)
-		assert.True(t, strings.HasPrefix(text, "{\n  \"format_version\": 3,\n  \"parameters\": {"))
+		assert.True(t, strings.HasPrefix(text, "{\n  \"format_version\": 4,\n  \"parameters\": {"))
 		assert.Less(t, strings.Index(text, `"parameters"`), strings.Index(text, `"summary"`))
 		assert.Less(t, strings.Index(text, `"summary"`), strings.Index(text, `"frames"`))
 		assert.True(t, strings.HasSuffix(text, "]\n}\n"))
@@ -136,7 +136,7 @@ func Test_CameraPlanExporter_Export(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(content, &decoded))
 
-		assert.Equal(t, 3, decoded.FormatVersion)
+		assert.Equal(t, 4, decoded.FormatVersion)
 		assert.Equal(t, 42.0, decoded.Parameters.DurationS)
 		assert.Equal(t, 29.97, decoded.Parameters.FrameRate)
 		assert.Equal(t, "high", decoded.Parameters.Distance)

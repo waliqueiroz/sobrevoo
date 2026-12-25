@@ -13,7 +13,7 @@ import (
 )
 
 // FrameRepository implements domain.FrameRepository: the frames of a flight in a
-// directory, one PNG each, named by their number in the plan.
+// directory, one PNG each, named by their output number.
 type FrameRepository struct{}
 
 // NewFrameRepository creates a FrameRepository.
@@ -146,7 +146,7 @@ func inspectFrame(path string, index int) domain.FrameFile {
 	head = head[:n]
 
 	if mark, ok := readMark(head); ok {
-		file.Ours, file.SetID, file.PlanID = true, mark.SetID, mark.PlanID
+		file.Ours, file.SetID, file.PlanID, file.FrameCount = true, mark.SetID, mark.PlanID, mark.FrameCount
 	}
 
 	var tail []byte

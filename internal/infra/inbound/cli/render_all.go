@@ -22,9 +22,11 @@ func NewRenderAllCommand(
 	cameraPlanService application.CameraPlanService,
 	geoSliceService application.GeoSliceService,
 	frameService application.FrameService,
+	photoService application.PhotoService,
 	defaultResolution domain.Resolution,
 	defaultAppearance domain.Appearance,
 	defaultOverlay domain.OverlayConfig,
+	defaultPhotoConfig domain.PhotoConfig,
 	options ...RenderOption,
 ) *cobra.Command {
 	settings := newRenderSettings(options)
@@ -33,6 +35,7 @@ func NewRenderAllCommand(
 	var overlaysFlag bool
 	var overlayBlocksFlag string
 	var overwriteFlag bool
+	var photos photoFlags
 
 	cmd := &cobra.Command{
 		Use:   "all <plan-file> <slice-file>",
@@ -65,7 +68,7 @@ func NewRenderAllCommand(
 				return err
 			}
 
-			return runRenderAll(cmd, settings, cameraPlanService, geoSliceService, frameService, args[0], args[1], outputFlag, overwriteFlag, resolution, appearance, overlay)
+			return runRenderAll(cmd, settings, cameraPlanService, geoSliceService, frameService, photoService, args[0], args[1], outputFlag, overwriteFlag, resolution, appearance, overlay, photos)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return newUsageError(err) })
@@ -79,6 +82,7 @@ func NewRenderAllCommand(
 	cmd.Flags().StringVar(&backgroundColorFlag, "background-color", formatColor(defaultAppearance.BackgroundColor), backgroundColorUsage)
 	cmd.Flags().BoolVar(&overlaysFlag, "overlays", defaultOverlay.Enabled, overlaysUsage)
 	cmd.Flags().StringVar(&overlayBlocksFlag, "overlay-blocks", formatOverlayBlocks(defaultOverlay), overlayBlocksUsage)
+	addPhotoFlags(cmd, &photos, defaultPhotoConfig)
 	cmd.Flags().BoolVar(&overwriteFlag, "overwrite", false, "Draw every frame again, replacing the ones already there, and remove the frames of a previous flight that this plan has no number for")
 
 	return cmd
@@ -90,11 +94,13 @@ func runRenderAll(
 	cameraPlanService application.CameraPlanService,
 	geoSliceService application.GeoSliceService,
 	frameService application.FrameService,
+	photoService application.PhotoService,
 	planPath, slicePath, directory string,
 	overwrite bool,
 	resolution domain.Resolution,
 	appearance domain.Appearance,
 	overlay domain.OverlayConfig,
+	photos photoFlags,
 ) error {
 	plan, err := cameraPlanService.Load(planPath)
 	if err != nil {
@@ -102,6 +108,11 @@ func runRenderAll(
 	}
 
 	warnIfFramingCut(cmd.ErrOrStderr(), plan, resolution)
+
+	photoSet, err := loadPhotos(cmd, photoService, plan, photos)
+	if err != nil {
+		return err
+	}
 
 	slice, err := geoSliceService.Load(slicePath)
 	if err != nil {
@@ -118,6 +129,7 @@ func runRenderAll(
 		Appearance: appearance,
 		Overlay:    overlay,
 		Overwrite:  overwrite,
+		Photos:     photoSet,
 	}, printer.report)
 	printer.finish()
 
@@ -125,12 +137,12 @@ func runRenderAll(
 	switch {
 	case errors.Is(err, domain.ErrRenderInterrupted):
 		fmt.Fprintf(out, "Interrupted: %d of %d frames are ready; run the same command again to continue\n", summary.Drawn+summary.Kept, summary.Requested)
-		fmt.Fprint(out, formatFramesSummary(len(plan.Frames), directory, summary))
+		fmt.Fprint(out, formatFramesSummary(summary.Requested, directory, summary))
 	case err != nil && summary.Drawn+summary.Kept > 0:
 		// something failed after frames were done: say what was
-		fmt.Fprint(out, formatFramesSummary(len(plan.Frames), directory, summary))
+		fmt.Fprint(out, formatFramesSummary(summary.Requested, directory, summary))
 	case err == nil:
-		fmt.Fprint(out, formatFramesSummary(len(plan.Frames), directory, summary))
+		fmt.Fprint(out, formatFramesSummary(summary.Requested, directory, summary))
 	}
 	return withAnotherDirectoryHint(err, "--output")
 }

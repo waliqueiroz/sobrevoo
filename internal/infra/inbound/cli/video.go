@@ -17,7 +17,9 @@ import (
 // NewVideoCommand creates the "video" command, which loads an exported camera
 // plan and joins the frames "render all" drew for it into one video file
 // (VideoService.Assemble). defaultQuality is the quality of the video when the
-// user chooses none.
+// user chooses none. There are no photo flags here: the frames say how many
+// the set holds in their mark, so a set lengthened by photo pauses joins
+// whole without the photos being read again (020-track-photos).
 func NewVideoCommand(
 	cameraPlanService application.CameraPlanService,
 	videoService application.VideoService,

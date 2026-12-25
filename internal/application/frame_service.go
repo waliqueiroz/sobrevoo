@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/waliqueiroz/sobrevoo/internal/domain"
@@ -19,8 +20,9 @@ import (
 // keeping the images are behind the domain.TileDecoder, domain.FrameRepository
 // and domain.FrameExporter ports.
 type FrameService interface {
-	// DrawFrame draws the frame request.Number of plan into the file
-	// request.Path.
+	// DrawFrame draws the output frame request.Number of plan into the
+	// file request.Path: output numbering, so in photo pause mode the
+	// frozen frames have numbers of their own, beyond the plan's.
 	DrawFrame(ctx context.Context, plan domain.CameraPlan, slice domain.GeoSlice, request domain.SingleFrameRequest) (domain.RenderSummary, error)
 
 	// DrawFrames draws the frames of plan that request.Directory does not have
@@ -68,21 +70,32 @@ func (s *frameService) DrawFrame(ctx context.Context, plan domain.CameraPlan, sl
 		return summary, err
 	}
 
+	// The number is an output frame, under the mode asked for: in pause
+	// mode the timeline is longer than the plan, and a number inside a
+	// pause draws the frozen frame with its card — the same frame
+	// DrawFrames saves under that number, of the same set the mark
+	// identifies.
+	timeline := domain.PhotoTimeline(plan, request.Photos.Placed, request.Photos.Config)
+	if request.Number < 0 || request.Number >= len(timeline) {
+		return finish(fmt.Errorf("%w: frame %d, the output has frames 0 to %d", domain.ErrFrameOutOfRange, request.Number, len(timeline)-1))
+	}
+	output := timeline[request.Number]
+
 	if err := s.check(plan, slice); err != nil {
 		return finish(err)
 	}
 
-	scene, err := domain.NewScene(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay)
+	scene, err := domain.NewSceneWithPhotos(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
 	if err != nil {
 		return finish(err)
 	}
 
-	image, stats, err := scene.Render(ctx, plan, request.Number, request.Resolution)
+	image, stats, err := scene.RenderOutput(ctx, plan, output, request.Resolution)
 	if err != nil {
 		return finish(interruption(ctx, &summary, err))
 	}
 
-	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay)
+	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay, len(timeline), request.Photos)
 	if err := s.exporter.Export(image, mark, request.Path, request.Overwrite); err != nil {
 		return finish(err)
 	}
@@ -93,7 +106,8 @@ func (s *frameService) DrawFrame(ctx context.Context, plan domain.CameraPlan, sl
 
 func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, slice domain.GeoSlice, request domain.FrameSetRequest, progress func(domain.RenderProgress)) (domain.RenderSummary, error) {
 	started := time.Now()
-	summary := domain.RenderSummary{Requested: len(plan.Frames), Resolution: request.Resolution}
+	timeline := domain.PhotoTimeline(plan, request.Photos.Placed, request.Photos.Config)
+	summary := domain.RenderSummary{Requested: len(timeline), Resolution: request.Resolution}
 	finish := func(err error) (domain.RenderSummary, error) {
 		summary.Elapsed = time.Since(started)
 		return summary, err
@@ -108,8 +122,8 @@ func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, s
 		return finish(err)
 	}
 
-	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay)
-	work, err := directory.Plan(mark.SetID, len(plan.Frames), request.Overwrite)
+	mark := domain.NewFrameMark(plan, slice, request.Resolution, s.renderTuning, request.Appearance, request.Overlay, len(timeline), request.Photos)
+	work, err := directory.Plan(mark.SetID, len(timeline), request.Overwrite)
 	if err != nil {
 		return finish(err)
 	}
@@ -127,15 +141,53 @@ func (s *frameService) DrawFrames(ctx context.Context, plan domain.CameraPlan, s
 	if len(work.Draw) == 0 {
 		return finish(nil)
 	}
-	scene, err := domain.NewScene(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay)
+	scene, err := domain.NewSceneWithPhotos(slice, s.decoder, s.renderTuning, request.Appearance, request.Overlay, request.Photos)
 	if err != nil {
 		return finish(err)
 	}
 
+	// A pause holds one plan frame and one highlighted pin while only the
+	// card changes, so consecutive frozen frames share one drawn base and
+	// differ only by the card composed over a copy of it — pixel-identical
+	// to drawing each frame whole, without redrawing the terrain per
+	// frozen frame. The cache holds a single base: the last one drawn.
+	var (
+		base       domain.FrameImage
+		baseStats  domain.FrameStats
+		basePlan   = -1
+		basePhoto  = -1
+		baseCached bool
+	)
 	for _, index := range work.Draw {
-		image, stats, err := scene.Render(ctx, plan, index, request.Resolution)
-		if err != nil {
-			return finish(interruption(ctx, &summary, err))
+		output := timeline[index]
+		highlighted := -1
+		if output.Card != nil {
+			highlighted = output.Card.PhotoIndex
+		}
+		var image domain.FrameImage
+		var stats domain.FrameStats
+		if baseCached && output.PlanIndex == basePlan && highlighted == basePhoto && output.Card != nil {
+			if err := ctx.Err(); err != nil {
+				return finish(interruption(ctx, &summary, err))
+			}
+			image, stats = scene.WithCard(base, output), baseStats
+		} else if output.Card != nil {
+			// Draw the base once and keep it for the frozen frames after
+			// this one: the card is the only thing they change.
+			var err error
+			base, baseStats, err = scene.RenderBase(ctx, plan, output, request.Resolution)
+			if err != nil {
+				return finish(interruption(ctx, &summary, err))
+			}
+			basePlan, basePhoto, baseCached = output.PlanIndex, highlighted, true
+			image, stats = scene.WithCard(base, output), baseStats
+		} else {
+			baseCached = false
+			var err error
+			image, stats, err = scene.RenderOutput(ctx, plan, output, request.Resolution)
+			if err != nil {
+				return finish(interruption(ctx, &summary, err))
+			}
 		}
 		if err := s.repository.Save(request.Directory, index, mark, image); err != nil {
 			return finish(err)

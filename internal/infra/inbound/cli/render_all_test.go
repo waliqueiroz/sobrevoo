@@ -19,7 +19,7 @@ import (
 func executeRenderAllCommand(t *testing.T, m renderCommandMocks, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
-	cmd := cli.NewRenderAllCommand(m.planService, m.sliceService, m.frameService, defaultResolution, defaultAppearance, defaultOverlay)
+	cmd := cli.NewRenderAllCommand(m.planService, m.sliceService, m.frameService, m.photoService, defaultResolution, defaultAppearance, defaultOverlay, domain.DefaultPhotoConfig())
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)

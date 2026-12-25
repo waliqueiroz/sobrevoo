@@ -305,6 +305,18 @@ func Test_ExitCode(t *testing.T) {
 		assert.Equal(t, 66, cli.ExitCode(domain.ErrCacheClearNotConfirmed))
 	})
 
+	t.Run("should map ErrInvalidPhotoOptions to 67", func(t *testing.T) {
+		assert.Equal(t, 67, cli.ExitCode(domain.ErrInvalidPhotoOptions))
+	})
+
+	t.Run("should map ErrPhotosRequireClock to 68", func(t *testing.T) {
+		assert.Equal(t, 68, cli.ExitCode(domain.ErrPhotosRequireClock))
+	})
+
+	t.Run("should map ErrPhotoPathInvalid to 69", func(t *testing.T) {
+		assert.Equal(t, 69, cli.ExitCode(domain.ErrPhotoPathInvalid))
+	})
+
 	t.Run("should map a wrapped sixth-stage error to its code", func(t *testing.T) {
 		// given
 		err := fmt.Errorf("%w: 4 missing (12-15)", domain.ErrFrameSequenceInvalid)

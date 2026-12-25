@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,7 +103,7 @@ func Test_frameService_DrawFrame(t *testing.T) {
 		// given
 		m := newFrameMocks(t)
 		request := domain.SingleFrameRequest{Number: 2, Path: "/tmp/frame.png", Resolution: frameResolution, Overwrite: true}
-		wantMark := domain.FrameMark{SetID: domain.NewFrameSetID(plan, slice, frameResolution, m.tuning, domain.Appearance{}, domain.OverlayConfig{}), PlanID: plan.ID()}
+		wantMark := domain.FrameMark{SetID: domain.NewFrameSetID(plan, slice, frameResolution, m.tuning, domain.Appearance{}, domain.OverlayConfig{}), PlanID: plan.ID(), FrameCount: 3}
 		var exported domain.FrameImage
 		m.exporter.EXPECT().Export(gomock.Any(), wantMark, "/tmp/frame.png", true).
 			DoAndReturn(func(image domain.FrameImage, _ domain.FrameMark, _ string, _ bool) error {
@@ -280,6 +281,132 @@ func Test_frameService_DrawFrame(t *testing.T) {
 	})
 }
 
+func Test_frameService_DrawFrame_PhotoPause(t *testing.T) {
+	// given: a plan of 10 frames and one photo on frame 5, pausing the
+	// flight for 2 s at 30 fps: the output has 70 frames — 0..5 of the
+	// plan, 6..65 frozen in the pause, 66..69 the rest of the plan
+	plan := framesPlan(10)
+	slice := forPlan(framesSlice(), plan)
+	config := domain.DefaultPhotoConfig()
+	config.Mode = domain.PhotoModePause
+	pixels := make([]domain.RGB, 16)
+	for i := range pixels {
+		pixels[i] = domain.RGB{R: 255}
+	}
+	photos := domain.NewPhotoSet([]domain.PlacedPhoto{{
+		Photo:      domain.Photo{Name: "a.jpg", Image: domain.PhotoImage{Width: 4, Height: 4, Pixels: pixels}},
+		FrameIndex: 5, Latitude: -0.0004, Longitude: 0.0015,
+	}}, config)
+	timeline := domain.PhotoTimeline(plan, photos.Placed, config)
+	require.Len(t, timeline, 70)
+
+	draw := func(t *testing.T, number int) (domain.FrameImage, domain.FrameMark) {
+		t.Helper()
+		m := newFrameMocks(t)
+		var image domain.FrameImage
+		var mark domain.FrameMark
+		m.exporter.EXPECT().Export(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(i domain.FrameImage, mk domain.FrameMark, _ string, _ bool) error {
+				image, mark = i, mk
+				return nil
+			})
+		_, err := m.service.DrawFrame(context.Background(), plan, slice, domain.SingleFrameRequest{
+			Number: number, Path: "/tmp/f.png", Resolution: frameResolution, Photos: photos,
+		})
+		require.NoError(t, err)
+		return image, mark
+	}
+	want := func(t *testing.T, number int) domain.FrameImage {
+		t.Helper()
+		m := newFrameMocks(t)
+		scene, err := domain.NewSceneWithPhotos(slice, m.decoder, m.tuning, domain.Appearance{}, domain.OverlayConfig{}, photos)
+		require.NoError(t, err)
+		image, _, err := scene.RenderOutput(context.Background(), plan, timeline[number], frameResolution)
+		require.NoError(t, err)
+		return image
+	}
+
+	t.Run("should draw a number inside the pause as the frozen frame with its card", func(t *testing.T) {
+		// when
+		image, mark := draw(t, 30)
+
+		// then
+		assert.Equal(t, want(t, 30).Pix, image.Pix)
+		assert.Equal(t, domain.NewFrameSetID(plan, slice, frameResolution, builddomain.NewRenderTuningBuilder().WithWorkers(2).Build(), domain.Appearance{}, domain.OverlayConfig{}, photos), mark.SetID,
+			"the mark identifies the pause set the frame belongs to")
+	})
+
+	t.Run("should draw a number beyond the plan but inside the output", func(t *testing.T) {
+		// when: 69 is the last output frame, plan frame 9
+		image, _ := draw(t, 69)
+
+		// then
+		assert.Equal(t, want(t, 69).Pix, image.Pix)
+	})
+
+	t.Run("should refuse a number outside the output, exporting nothing", func(t *testing.T) {
+		for _, number := range []int{-1, 70} {
+			// given: the exporter has no expectation
+			m := newFrameMocks(t)
+
+			// when
+			_, err := m.service.DrawFrame(context.Background(), plan, slice, domain.SingleFrameRequest{
+				Number: number, Path: "/tmp/f.png", Resolution: frameResolution, Photos: photos,
+			})
+
+			// then
+			require.ErrorIs(t, err, domain.ErrFrameOutOfRange, "number %d", number)
+			assert.ErrorContains(t, err, "the output has frames 0 to 69")
+		}
+	})
+}
+
+func Test_frameService_DrawFrames_PhotoPausePixelIdentity(t *testing.T) {
+	// given: a plan of 10 frames and one photo on frame 5, pausing for
+	// 0.5 s — the frozen frames share one drawn base in DrawFrames
+	plan := framesPlan(10)
+	slice := forPlan(framesSlice(), plan)
+	config := domain.DefaultPhotoConfig()
+	config.Mode = domain.PhotoModePause
+	config.PauseDuration = 500 * time.Millisecond
+	pixels := make([]domain.RGB, 16)
+	for i := range pixels {
+		pixels[i] = domain.RGB{R: 255}
+	}
+	photos := domain.NewPhotoSet([]domain.PlacedPhoto{{
+		Photo:      domain.Photo{Name: "a.jpg", Image: domain.PhotoImage{Width: 4, Height: 4, Pixels: pixels}},
+		FrameIndex: 5, Latitude: -0.0004, Longitude: 0.0015,
+	}}, config)
+	timeline := domain.PhotoTimeline(plan, photos.Placed, config)
+	require.Greater(t, len(timeline), len(plan.Frames))
+
+	m := newFrameMocks(t)
+	m.emptyDirectory()
+	saved := map[int]domain.FrameImage{}
+	m.repository.EXPECT().Save("/tmp/frames", gomock.Any(), gomock.Any(), gomock.Any()).
+		Times(len(timeline)).
+		DoAndReturn(func(_ string, index int, _ domain.FrameMark, image domain.FrameImage) error {
+			saved[index] = image
+			return nil
+		})
+
+	// when
+	summary, err := m.service.DrawFrames(context.Background(), plan, slice,
+		domain.FrameSetRequest{Directory: "/tmp/frames", Resolution: frameResolution, Photos: photos}, nil)
+
+	// then: every saved frame, frozen ones included, is pixel-identical
+	// to drawing that output frame whole with RenderOutput
+	require.NoError(t, err)
+	assert.Equal(t, len(timeline), summary.Drawn)
+	scene, sceneErr := domain.NewSceneWithPhotos(slice, m.decoder, m.tuning, domain.Appearance{}, domain.OverlayConfig{}, photos)
+	require.NoError(t, sceneErr)
+	for index, output := range timeline {
+		want, _, renderErr := scene.RenderOutput(context.Background(), plan, output, frameResolution)
+		require.NoError(t, renderErr)
+		assert.Equal(t, want.Pix, saved[index].Pix, "output frame %d", index)
+	}
+}
+
 func Test_frameService_DrawFrames(t *testing.T) {
 	plan := framesPlan(3)
 	slice := forPlan(framesSlice(), plan)
@@ -289,7 +416,7 @@ func Test_frameService_DrawFrames(t *testing.T) {
 		// given
 		m := newFrameMocks(t)
 		m.emptyDirectory()
-		wantMark := domain.FrameMark{SetID: domain.NewFrameSetID(plan, slice, frameResolution, m.tuning, domain.Appearance{}, domain.OverlayConfig{}), PlanID: plan.ID()}
+		wantMark := domain.FrameMark{SetID: domain.NewFrameSetID(plan, slice, frameResolution, m.tuning, domain.Appearance{}, domain.OverlayConfig{}), PlanID: plan.ID(), FrameCount: 3}
 		saved := map[int]domain.FrameImage{}
 		var order []int
 		m.repository.EXPECT().Save("/tmp/frames", gomock.Any(), wantMark, gomock.Any()).Times(3).

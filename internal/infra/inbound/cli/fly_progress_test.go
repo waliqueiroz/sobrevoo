@@ -21,7 +21,7 @@ func executeFlyCommandWith(t *testing.T, flightService *mockapplication.MockFlig
 	t.Helper()
 
 	parameters, resolution, appearance, overlay, quality := flightDefaults()
-	cmd := cli.NewFlightCommand(flightService, parameters, resolution, appearance, overlay, quality, options...)
+	cmd := cli.NewFlightCommand(flightService, parameters, resolution, appearance, overlay, quality, domain.DefaultPhotoConfig(), options...)
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)

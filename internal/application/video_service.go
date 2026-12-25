@@ -55,7 +55,6 @@ func NewVideoService(
 func (s *videoService) Assemble(ctx context.Context, plan domain.CameraPlan, request domain.VideoRequest, progress func(domain.VideoProgress)) (domain.VideoSummary, error) {
 	started := time.Now()
 	summary := domain.VideoSummary{
-		Frames:    len(plan.Frames),
 		FrameRate: plan.Parameters.FrameRate,
 		Quality:   request.Quality,
 	}
@@ -69,11 +68,15 @@ func (s *videoService) Assemble(ctx context.Context, plan domain.CameraPlan, req
 	if err != nil {
 		return finish(err)
 	}
-	resolution, err := directory.Verify(plan)
+	// The frames say how many the set holds, in their mark: a set
+	// lengthened by photo pauses joins whole, and one cut short is
+	// refused, without the photos being read again.
+	resolution, frameCount, err := directory.Verify(plan)
 	if err != nil {
 		return finish(err)
 	}
 	summary.Resolution = resolution
+	summary.Frames = frameCount
 
 	if err := s.CheckDestination(request.Output, request.Overwrite); err != nil {
 		return finish(err)
@@ -95,7 +98,7 @@ func (s *videoService) Assemble(ctx context.Context, plan domain.CameraPlan, req
 	size, err := s.exporter.Export(request.Output, request.Overwrite, func(temporary string) error {
 		return s.encoder.Encode(ctx, domain.EncodeJob{
 			Directory: request.Directory,
-			Frames:    len(plan.Frames),
+			Frames:    frameCount,
 			FrameRate: plan.Parameters.FrameRate,
 			Quality:   request.Quality,
 			Output:    temporary,
