@@ -172,7 +172,7 @@ const (
 )
 
 // PhotoMode is how photo cards meet the flight when the user does not
-// choose otherwise (019-track-photos). The composition root maps it to the
+// choose otherwise (020-track-photos). The composition root maps it to the
 // domain's own type.
 type PhotoMode string
 
@@ -182,7 +182,7 @@ const (
 )
 
 // PhotoDefaults are what track photos use when the user chooses nothing
-// (019-track-photos): the card over the moving flight for 1.6 s, or a 2 s
+// (020-track-photos): the card over the moving flight for 1.6 s, or a 2 s
 // freeze in pause mode — the durations the prototypes validated.
 type PhotoDefaults struct {
 	Mode         PhotoMode

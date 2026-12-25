@@ -176,17 +176,12 @@ func (s *flightService) Fly(ctx context.Context, reader io.Reader, request domai
 	}
 	summary.Completed = append(summary.Completed, domain.StageFrameRendering)
 
-	frameCount := 0
-	if !photos.Empty() {
-		frameCount = len(domain.PhotoTimeline(plan, photos.Placed, photos.Config))
-	}
 	report(domain.StageVideoEncoding)
 	videoSummary, err := s.videoService.Assemble(ctx, plan, domain.VideoRequest{
-		Directory:  framesDirectory,
-		Output:     request.Output,
-		Quality:    request.Quality,
-		Overwrite:  request.Overwrite,
-		FrameCount: frameCount,
+		Directory: framesDirectory,
+		Output:    request.Output,
+		Quality:   request.Quality,
+		Overwrite: request.Overwrite,
 	}, func(p domain.VideoProgress) {
 		if progress != nil {
 			progress(domain.FlightProgress{Stage: domain.StageVideoEncoding, Video: &p})

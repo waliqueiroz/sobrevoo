@@ -1,6 +1,7 @@
 package jsonfile_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,7 +136,7 @@ func Test_CameraPlanReader_Read(t *testing.T) {
 
 	t.Run("should refuse a plan of the previous format version, telling the user to generate it again", func(t *testing.T) {
 		// given: a plan made before this stage, without the activity
-		// start (019-track-photos)
+		// start (020-track-photos)
 		path := writePlanFile(t, helper.PlanFileWithVersion(3))
 
 		// when
@@ -301,6 +302,89 @@ func Test_CameraPlanReader_Read(t *testing.T) {
 		// then
 		require.ErrorIs(t, err, domain.ErrPlanFileInvalid)
 		assert.ErrorContains(t, err, "summary.elevation_available")
+	})
+
+	t.Run("should read the activity start of a clock plan", func(t *testing.T) {
+		// given
+		path := writePlanFile(t, helper.ValidPlanFile(helper.DefaultPlanFileSpec()))
+
+		// when
+		plan, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.NoError(t, err)
+		require.NotNil(t, plan.ActivityStart)
+		assert.True(t, plan.ActivityStart.Equal(time.Date(2026, 12, 25, 13, 0, 34, 0, time.UTC)))
+	})
+
+	t.Run("should read a distance plan with a null activity start", func(t *testing.T) {
+		// given
+		spec := helper.DefaultPlanFileSpec()
+		spec.ActivityStart = nil
+		path := writePlanFile(t, helper.ValidPlanFile(spec))
+
+		// when
+		plan, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, domain.TimeReferenceDistance, plan.TimeReference)
+		assert.Nil(t, plan.ActivityStart)
+	})
+
+	t.Run("should name a summary missing activity_start", func(t *testing.T) {
+		// given
+		path := writePlanFile(t, helper.PlanFileWithoutSummaryField("activity_start"))
+
+		// when
+		_, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrPlanFileInvalid)
+		assert.ErrorContains(t, err, "summary.activity_start is missing")
+	})
+
+	t.Run("should refuse a malformed activity start", func(t *testing.T) {
+		// given
+		spec := helper.DefaultPlanFileSpec()
+		malformed := "not an instant"
+		spec.ActivityStart = &malformed
+		path := writePlanFile(t, helper.ValidPlanFile(spec))
+
+		// when
+		_, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrPlanFileInvalid)
+		assert.ErrorContains(t, err, "summary.activity_start")
+	})
+
+	t.Run("should refuse a clock plan with a null activity start", func(t *testing.T) {
+		// given
+		spec := helper.DefaultPlanFileSpec()
+		spec.ActivityStart = nil
+		content := bytes.Replace(helper.ValidPlanFile(spec), []byte(`"time_reference": "distance"`), []byte(`"time_reference": "clock"`), 1)
+		path := writePlanFile(t, content)
+
+		// when
+		_, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrPlanFileInvalid)
+		assert.ErrorContains(t, err, "summary.activity_start is null")
+	})
+
+	t.Run("should refuse a distance plan with an activity start", func(t *testing.T) {
+		// given
+		content := bytes.Replace(helper.ValidPlanFile(helper.DefaultPlanFileSpec()), []byte(`"time_reference": "clock"`), []byte(`"time_reference": "distance"`), 1)
+		path := writePlanFile(t, content)
+
+		// when
+		_, err := jsonfile.NewCameraPlanReader().Read(path)
+
+		// then
+		require.ErrorIs(t, err, domain.ErrPlanFileInvalid)
+		assert.ErrorContains(t, err, "summary.activity_start is set")
 	})
 
 	t.Run("should read the aspect ratio of the plan", func(t *testing.T) {

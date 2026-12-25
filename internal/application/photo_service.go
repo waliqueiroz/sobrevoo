@@ -6,7 +6,7 @@ import (
 
 //go:generate go run go.uber.org/mock/mockgen -destination mockapplication/photo_service.go -package mockapplication . PhotoService
 
-// PhotoService loads the photos of a flight (019-track-photos): it reads
+// PhotoService loads the photos of a flight (020-track-photos): it reads
 // them through the domain.PhotoReader port and matches them to a camera
 // plan by the clock. Like every service it only orchestrates — where a
 // photo stands, which photos are left out and how they group into pins
@@ -40,7 +40,15 @@ func (s *photoService) Load(plan domain.CameraPlan, paths []string, config domai
 	if err != nil {
 		return domain.PhotoSet{}, warnings, err
 	}
-	placed, placeWarnings, err := domain.PlacePhotos(plan, photos)
+	// A camera clock that was off is corrected before matching, so the
+	// placed instant, the pin and the set identity all carry the
+	// corrected time.
+	if config.TimeShift != 0 {
+		for i := range photos {
+			photos[i].TakenAt = photos[i].TakenAt.Add(config.TimeShift)
+		}
+	}
+	placed, placeWarnings, err := domain.PlacePhotos(plan, photos, config)
 	warnings = append(warnings, placeWarnings...)
 	if err != nil {
 		return domain.PhotoSet{}, warnings, err

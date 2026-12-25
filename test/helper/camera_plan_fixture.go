@@ -33,6 +33,10 @@ type PlanFileSpec struct {
 	// AspectRatio is parameters.aspect_ratio; empty leaves the field out, as
 	// in a plan made before it existed.
 	AspectRatio string
+
+	// ActivityStart is summary.activity_start (020-track-photos); nil
+	// writes null, with a distance time reference.
+	ActivityStart *string
 }
 
 // DefaultPlanFileSpec is a plan of three following frames, 0.1 s at 30 fps,
@@ -49,10 +53,12 @@ func DefaultPlanFileSpec() PlanFileSpec {
 			MarkerSpeed: 5,
 		}
 	}
+	start := "2026-12-25T13:00:34Z"
 	return PlanFileSpec{
 		Frames:          []PlanFrameSpec{frame(-23.5, 0), frame(-23.499, 111), frame(-23.498, 222)},
 		DurationSeconds: 0.1,
 		FrameRate:       30,
+		ActivityStart:   &start,
 	}
 }
 
@@ -82,6 +88,13 @@ func planDocument(spec PlanFileSpec) map[string]any {
 		minAlt, maxAlt, minDistance, maxDistance = 0, 0, 0, 0
 	}
 
+	timeReference := "distance"
+	var activityStart any
+	if spec.ActivityStart != nil {
+		timeReference = "clock"
+		activityStart = *spec.ActivityStart
+	}
+
 	parameters := map[string]any{
 		"duration_s": spec.DurationSeconds, "frame_rate": spec.FrameRate,
 		"distance": "medium", "tilt": "medium",
@@ -100,7 +113,8 @@ func planDocument(spec PlanFileSpec) map[string]any {
 			"frame_count":          len(spec.Frames),
 			"camera_altitude_m":    map[string]any{"min": minAlt, "max": maxAlt},
 			"camera_distance_m":    map[string]any{"min": minDistance, "max": maxDistance},
-			"time_reference":       "clock",
+			"time_reference":       timeReference,
+			"activity_start":       activityStart,
 			"time_fallback_reason": "",
 			"smoothed_spans":       []any{},
 			"elevation_available":  true,

@@ -49,7 +49,7 @@ func Test_PlacePhotos(t *testing.T) {
 		// when
 		placed, warnings, err := domain.PlacePhotos(plan, []domain.Photo{
 			aPhoto("lagoa.jpg", start.Add(10*time.Second+400*time.Millisecond)),
-		})
+		}, domain.DefaultPhotoConfig())
 
 		// then
 		require.NoError(t, err)
@@ -68,7 +68,7 @@ func Test_PlacePhotos(t *testing.T) {
 		photo.Latitude, photo.Longitude = -13.5, -39.9
 
 		// when
-		placed, _, err := domain.PlacePhotos(plan, []domain.Photo{photo})
+		placed, _, err := domain.PlacePhotos(plan, []domain.Photo{photo}, domain.DefaultPhotoConfig())
 
 		// then
 		require.NoError(t, err)
@@ -87,7 +87,7 @@ func Test_PlacePhotos(t *testing.T) {
 			aPhoto("second.jpg", start.Add(20*time.Second)),
 			aPhoto("early.jpg", start.Add(-time.Minute)),
 			aPhoto("first.jpg", start.Add(5*time.Second)),
-		})
+		}, domain.DefaultPhotoConfig())
 
 		// then
 		require.NoError(t, err)
@@ -104,10 +104,84 @@ func Test_PlacePhotos(t *testing.T) {
 		plan.ActivityStart = nil
 
 		// when
-		_, _, err := domain.PlacePhotos(plan, []domain.Photo{aPhoto("a.jpg", start)})
+		_, _, err := domain.PlacePhotos(plan, []domain.Photo{aPhoto("a.jpg", start)}, domain.DefaultPhotoConfig())
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrPhotosRequireClock)
+	})
+}
+
+func Test_PlacePhotos_OverlayQueueAtTheEnd(t *testing.T) {
+	start := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	t.Run("should warn and leave out the photos whose cards the queue pushes past the end", func(t *testing.T) {
+		// given: ten photos on frames 250 to 259 of a 300-frame plan; at
+		// 30 fps a 1.6 s card is 48 frames, so the first card runs
+		// 226..273, the second queues at 274 and is cut by the end, and
+		// the other eight have no frame left
+		plan := photoPlan(300, start)
+		var photos []domain.Photo
+		for i := 0; i < 10; i++ {
+			photos = append(photos, aPhoto(string(rune('a'+i))+".jpg", start.Add(time.Duration(250+i)*time.Second)))
+		}
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, photos, domain.DefaultPhotoConfig())
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, placed, 2)
+		assert.Equal(t, "a.jpg", placed[0].Photo.Name)
+		assert.Equal(t, "b.jpg", placed[1].Photo.Name)
+		require.Len(t, warnings, 8)
+		assert.Equal(t, "c.jpg", warnings[0].Name)
+		assert.Equal(t, "j.jpg", warnings[7].Name)
+		assert.Contains(t, warnings[0].Reason, "--photo-mode pause")
+		assert.Contains(t, warnings[0].Reason, "--photo-duration")
+		// and the dropped photos are not counted as placed
+		assert.Contains(t, domain.DescribePhotos(domain.NewPhotoSet(placed, domain.DefaultPhotoConfig())), "2 photo(s)")
+	})
+
+	t.Run("should keep every photo in pause mode, which lengthens the video instead", func(t *testing.T) {
+		// given
+		plan := photoPlan(300, start)
+		var photos []domain.Photo
+		for i := 0; i < 10; i++ {
+			photos = append(photos, aPhoto(string(rune('a'+i))+".jpg", start.Add(time.Duration(250+i)*time.Second)))
+		}
+		config := domain.DefaultPhotoConfig()
+		config.Mode = domain.PhotoModePause
+
+		// when
+		placed, warnings, err := domain.PlacePhotos(plan, photos, config)
+
+		// then
+		require.NoError(t, err)
+		assert.Len(t, placed, 10)
+		assert.Empty(t, warnings)
+	})
+
+	t.Run("should pull the card of a photo on the last frame back to fit whole", func(t *testing.T) {
+		// given
+		plan := photoPlan(300, start)
+		placed, warnings, err := domain.PlacePhotos(plan,
+			[]domain.Photo{aPhoto("last.jpg", start.Add(299*time.Second))}, domain.DefaultPhotoConfig())
+		require.NoError(t, err)
+		require.Len(t, placed, 1)
+		assert.Empty(t, warnings)
+
+		// when
+		timeline := domain.PhotoTimeline(plan, placed, domain.DefaultPhotoConfig())
+
+		// then: the whole 48-frame card, 252..299, instead of the
+		// centered 275..299 cut by the end
+		require.Len(t, timeline, 300)
+		assert.Nil(t, timeline[251].Card)
+		for frame := 252; frame < 300; frame++ {
+			require.NotNil(t, timeline[frame].Card, "frame %d", frame)
+			assert.Equal(t, 0, timeline[frame].Card.PhotoIndex)
+		}
+		assert.Equal(t, 1.0, timeline[299-24].Card.Alpha)
 	})
 }
 
@@ -220,6 +294,12 @@ func Test_PhotoConfig(t *testing.T) {
 
 		assert.NotEmpty(t, overlay.Fingerprint())
 		assert.NotEqual(t, overlay.Fingerprint(), pause.Fingerprint())
+
+		shiftedConfig := domain.DefaultPhotoConfig()
+		shiftedConfig.TimeShift = time.Hour
+		shifted := domain.NewPhotoSet(placed, shiftedConfig)
+		assert.NotEqual(t, overlay.Fingerprint(), shifted.Fingerprint(),
+			"a time shift is another set of frames")
 		assert.Empty(t, domain.PhotoSet{}.Fingerprint())
 	})
 }

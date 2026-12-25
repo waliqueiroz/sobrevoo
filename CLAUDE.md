@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Sobrevoo é uma ferramenta de linha de comando pessoal e open source, em Go,
 que vai gerar vídeos de sobrevoo a partir de trajetos GPS (no estilo
-Relive/Strava). Dezenove features estão implementadas até agora:
+Relive/Strava). Vinte features estão implementadas até agora:
 `specs/001-gps-track-processing/` lê um trajeto GPX, trata ele (descarta
 pontos inválidos, reordena por tempo), reduz/suaviza o traçado, e imprime um
 resumo (comando `inspect`); `specs/002-geo-data-registry/` gerencia o
@@ -162,10 +162,12 @@ vem embutido (emenda MINOR da constituição, 1.3.2→1.4.0, Princípios
 IV/V). Estilos `hybrid` (padrão), `satellite` e `map` (ruas sobre
 hillshade), `--only`, `--labels`, `--margin`, `--max-cloud` e `--force`
 controlam a construção; sem `--force`, nome em uso ou área já coberta
-recusa antes de baixar; e `specs/019-track-photos/` põe as fotos tiradas
+recusa antes de baixar; e `specs/020-track-photos/` põe as fotos tiradas
 ao longo do trajeto no vídeo (`--photos <dir-ou-arquivo>` repetível em
-`fly`, `render frame`, `render all` e `video` — neste último só para a
-contagem de quadros do modo pausa): cada foto é casada com o trajeto pela
+`fly`, `render frame` e `render all`; o `video` não tem flags de foto —
+a contagem de quadros do conjunto, alongada no modo pausa, vai na marca
+de cada quadro, `FrameMark.FrameCount`, e a conferência da sequência a
+lê daí, nunca da listagem nem relendo as fotos): cada foto é casada com o trajeto pela
 hora do EXIF (GPS do EXIF manda no pino quando existe; sem GPS, a posição
 vem do relógio do GPX), aparece num cartão quando o voo passa pelo ponto
 e um ícone de câmera marca o ponto no traçado o voo inteiro, com
@@ -173,9 +175,18 @@ agrupamento de pontos a menos de ~25 m num ícone com contador. O padrão
 é o modo `overlay` (cartão sobre o voo em movimento, ~1,6 s, colisões
 enfileiram com atraso aceito); `--photo-mode pause` congela o voo ~2 s
 por foto, inserindo quadros na linha do tempo de saída
-(`domain.PhotoTimeline`) sem atrasar nada. Sem linha ligando ícone ao
-cartão. Foto fora do horário da atividade ou sem hora EXIF fica de fora
-com aviso, nunca em silêncio. Para casar pelo relógio, o plano passou a
+(`domain.PhotoTimeline`) sem atrasar nada; os quadros congelados de uma
+pausa reaproveitam a imagem base desenhada uma vez (`Scene.RenderBase` +
+`Scene.WithCard`, só o cartão é composto por quadro), pixel-idênticos ao
+desenho quadro a quadro — provado por teste. Sem linha ligando ícone ao
+cartão. `--photo-time-shift` corrige um relógio de câmera fora da hora
+(somado a todas as fotos antes do casamento); sem `OffsetTimeOriginal`
+utilizável, o carimbo GPS em UTC manda sobre a hora de parede local.
+Foto fora do horário da atividade ou sem hora EXIF fica de fora
+com aviso, nunca em silêncio; no `overlay`, a foto cujo cartão a fila
+empurra para além do fim também fica de fora com aviso (sugerindo
+`pause` ou duração menor), fora da contagem de posicionadas, e o cartão
+do fim é puxado de volta para caber inteiro sem sobrepor o anterior. Para casar pelo relógio, o plano passou a
 guardar o instante absoluto de início da atividade (`ActivityStart`;
 `format_version` do arquivo de plano 3→4, plano antigo recusado pedindo
 regenerar, como na etapa 14); sem `--photos`, os quadros são exatamente

@@ -30,6 +30,12 @@ type renderCommandMocks struct {
 }
 
 func newRenderCommandMocks(t *testing.T) renderCommandMocks {
+	return newRenderCommandMocksWithPhotos(t, domain.PhotoSet{})
+}
+
+// newRenderCommandMocksWithPhotos is newRenderCommandMocks whose photo
+// service loads set, whatever paths and config it is asked with.
+func newRenderCommandMocksWithPhotos(t *testing.T, set domain.PhotoSet) renderCommandMocks {
 	t.Helper()
 	mockCtrl := gomock.NewController(t)
 	m := renderCommandMocks{
@@ -39,7 +45,7 @@ func newRenderCommandMocks(t *testing.T) renderCommandMocks {
 		photoService: mockapplication.NewMockPhotoService(mockCtrl),
 	}
 	m.photoService.EXPECT().Load(gomock.Any(), gomock.Any(), gomock.Any()).
-		Return(domain.PhotoSet{}, nil, nil).AnyTimes()
+		Return(set, nil, nil).AnyTimes()
 	return m
 }
 
@@ -341,6 +347,50 @@ func Test_RenderFrameCommand_Execute(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.NotNil(t, got)
+	})
+}
+
+func Test_RenderFrameCommand_PhotoPauseNumber(t *testing.T) {
+	// given: a plan of 60 frames and one photo pausing it for 2 s at
+	// 30 fps, so the output has 120 frames
+	plan := planOfFrames(60)
+	slice := builddomain.NewGeoSliceBuilder().Build()
+	config := domain.DefaultPhotoConfig()
+	config.Mode = domain.PhotoModePause
+	set := domain.NewPhotoSet([]domain.PlacedPhoto{{FrameIndex: 10}}, config)
+
+	t.Run("should accept a number beyond the plan but inside the output, and say the output total", func(t *testing.T) {
+		// given
+		m := newRenderCommandMocksWithPhotos(t, set)
+		m.planService.EXPECT().Load(gomock.Any()).Return(plan, nil)
+		m.sliceService.EXPECT().Load(gomock.Any()).Return(slice, nil)
+		m.frameService.EXPECT().DrawFrame(gomock.Any(), plan, slice, gomock.Cond(func(x any) bool {
+			request := x.(domain.SingleFrameRequest)
+			return request.Number == 100 && request.Photos.Config.Mode == domain.PhotoModePause
+		})).Return(domain.RenderSummary{Drawn: 1, Resolution: defaultResolution}, nil)
+
+		// when
+		stdout, _, err := executeRenderFrameCommand(t, m, "plan.json", "slice.zip",
+			"--number", "100", "--output", "f.png", "--photos", "fotos", "--photo-mode", "pause")
+
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "Frame 100 of 120 drawn to f.png")
+	})
+
+	t.Run("should refuse a number outside the output before reading the slice", func(t *testing.T) {
+		// given: the slice service has no expectation
+		m := newRenderCommandMocksWithPhotos(t, set)
+		m.planService.EXPECT().Load(gomock.Any()).Return(plan, nil)
+
+		// when
+		_, _, err := executeRenderFrameCommand(t, m, "plan.json", "slice.zip",
+			"--number", "120", "--output", "f.png", "--photos", "fotos", "--photo-mode", "pause")
+
+		// then
+		require.ErrorIs(t, err, domain.ErrFrameOutOfRange)
+		assert.Equal(t, 33, cli.ExitCode(err))
+		assert.ErrorContains(t, err, "frames 0 to 119")
 	})
 }
 

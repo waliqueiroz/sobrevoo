@@ -19,26 +19,21 @@ import (
 type videoCommandMocks struct {
 	planService  *mockapplication.MockCameraPlanService
 	videoService *mockapplication.MockVideoService
-	photoService *mockapplication.MockPhotoService
 }
 
 func newVideoCommandMocks(t *testing.T) videoCommandMocks {
 	t.Helper()
 	mockCtrl := gomock.NewController(t)
-	m := videoCommandMocks{
+	return videoCommandMocks{
 		planService:  mockapplication.NewMockCameraPlanService(mockCtrl),
 		videoService: mockapplication.NewMockVideoService(mockCtrl),
-		photoService: mockapplication.NewMockPhotoService(mockCtrl),
 	}
-	m.photoService.EXPECT().Load(gomock.Any(), gomock.Any(), gomock.Any()).
-		Return(domain.PhotoSet{}, nil, nil).AnyTimes()
-	return m
 }
 
 func executeVideoCommand(t *testing.T, m videoCommandMocks, defaultQuality domain.VideoQuality, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
-	cmd := cli.NewVideoCommand(m.planService, m.videoService, m.photoService, defaultQuality, domain.DefaultPhotoConfig())
+	cmd := cli.NewVideoCommand(m.planService, m.videoService, defaultQuality)
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
@@ -119,6 +114,19 @@ func Test_VideoCommand_Args(t *testing.T) {
 
 		// when
 		_, _, err := executeVideoCommand(t, m, domain.VideoQualityMedium, "plan.json", "frames", "--output", "flight.mp4", "--nonsense")
+
+		// then
+		require.Error(t, err)
+		assert.Equal(t, 2, cli.ExitCode(err))
+	})
+
+	t.Run("should return a usage error for photo flags, which video does not take", func(t *testing.T) {
+		// given: the frames say how many the set holds in their mark, so
+		// the photos are never read again here (020-track-photos)
+		m := newVideoCommandMocks(t)
+
+		// when
+		_, _, err := executeVideoCommand(t, m, domain.VideoQualityMedium, "plan.json", "frames", "--output", "flight.mp4", "--photos", "fotos")
 
 		// then
 		require.Error(t, err)

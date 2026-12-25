@@ -292,17 +292,17 @@ var (
 
 	// ErrInvalidPhotoOptions reports a photo mode that is neither
 	// "overlay" nor "pause", or a card/pause duration that is not greater
-	// than zero (019-track-photos).
+	// than zero (020-track-photos).
 	ErrInvalidPhotoOptions = errors.New("invalid photo options")
 
 	// ErrPhotoPathInvalid reports a --photos path that does not exist, or
 	// a file pointed at explicitly in an unsupported format — HEIC
-	// included (019-track-photos).
+	// included (020-track-photos).
 	ErrPhotoPathInvalid = errors.New("invalid photo path")
 
 	// ErrPhotosRequireClock reports photos asked of a plan whose track has
 	// no usable timestamps: without the activity's clock a photo cannot be
-	// matched to the track (019-track-photos).
+	// matched to the track (020-track-photos).
 	ErrPhotosRequireClock = errors.New("photos require a track with timestamps")
 )
 

@@ -1,10 +1,11 @@
 // Package pngfile implements the outbound adapters that keep the frames of a
 // flight as PNG files: a directory of frames and a single frame in a file.
 //
-// Every frame carries, inside, the identification of the set it belongs to and of
-// the plan it was drawn from, so a directory needs no register of what it holds:
-// what is a frame of this tool, of which set and of which plan, is read off the
-// images themselves.
+// Every frame carries, inside, the identification of the set it belongs to, of
+// the plan it was drawn from, and how many frames its set holds, so a directory
+// needs no register of what it holds: what is a frame of this tool, of which
+// set, of which plan and of a set of how many, is read off the images
+// themselves.
 package pngfile
 
 import (
@@ -13,6 +14,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/png"
+	"strconv"
 
 	"github.com/waliqueiroz/sobrevoo/internal/domain"
 )
@@ -25,10 +27,12 @@ const (
 
 	// markKeyword and markPrefix say, in the text chunk, that the frame is of this
 	// tool and of which set; planPrefix, in the text chunk that follows it, of
-	// which plan the frame was drawn.
-	markKeyword = "Sobrevoo"
-	markPrefix  = markKeyword + "\x00frame-set="
-	planPrefix  = markKeyword + "\x00plan="
+	// which plan the frame was drawn; framesPrefix, in the next, how many
+	// frames the set holds.
+	markKeyword  = "Sobrevoo"
+	markPrefix   = markKeyword + "\x00frame-set="
+	planPrefix   = markKeyword + "\x00plan="
+	framesPrefix = markKeyword + "\x00frames="
 
 	// afterHeader is where the first chunk after the header starts: the
 	// signature, and the header chunk of 13 bytes of data.
@@ -41,9 +45,10 @@ var (
 )
 
 // encodeFrame writes a frame as a PNG: 8 bits per channel, RGB, not interlaced,
-// with two text chunks right after the header: the first says the frame is of
+// with text chunks right after the header: the first says the frame is of
 // this tool and belongs to the set of mark, the second which plan it was drawn
-// from. The same frame and mark are always the same bytes.
+// from, the third — when the mark carries it — how many frames the set holds.
+// The same frame and mark are always the same bytes.
 func encodeFrame(frame domain.FrameImage, mark domain.FrameMark) ([]byte, error) {
 	width, height := frame.Resolution.Width, frame.Resolution.Height
 
@@ -64,6 +69,9 @@ func encodeFrame(frame domain.FrameImage, mark domain.FrameMark) ([]byte, error)
 	out = append(out, data[:afterHeader]...)
 	out = append(out, textChunk(markPrefix+string(mark.SetID))...)
 	out = append(out, textChunk(planPrefix+mark.PlanID)...)
+	if mark.FrameCount > 0 {
+		out = append(out, textChunk(framesPrefix+strconv.Itoa(mark.FrameCount))...)
+	}
 	out = append(out, data[afterHeader:]...)
 	return out, nil
 }
@@ -78,10 +86,11 @@ func textChunk(text string) []byte {
 }
 
 // readMark reads, from the start of a file, what a frame of this tool says about
-// itself: the set it belongs to and the plan it was drawn from. ok is false for a
-// file that is not a PNG, that has no set chunk before its image data, or whose
-// set chunk does not check out; a frame with no plan chunk (or one that does not
-// check out) is this tool's, with an empty PlanID.
+// itself: the set it belongs to, the plan it was drawn from and how many
+// frames its set holds. ok is false for a file that is not a PNG, that has no
+// set chunk before its image data, or whose set chunk does not check out; a
+// frame with no plan or frames chunk (or one that does not check out) is this
+// tool's, with an empty PlanID and a zero FrameCount.
 func readMark(head []byte) (mark domain.FrameMark, ok bool) {
 	if len(head) < len(pngSignature) || !bytes.Equal(head[:len(pngSignature)], pngSignature) {
 		return domain.FrameMark{}, false
@@ -102,6 +111,10 @@ func readMark(head []byte) (mark domain.FrameMark, ok bool) {
 				mark.SetID, ok = domain.FrameSetID(text[len(markPrefix):]), true
 			case bytes.HasPrefix(text, []byte(planPrefix)):
 				mark.PlanID = string(text[len(planPrefix):])
+			case bytes.HasPrefix(text, []byte(framesPrefix)):
+				if count, err := strconv.Atoi(string(text[len(framesPrefix):])); err == nil && count > 0 {
+					mark.FrameCount = count
+				}
 			}
 		}
 		position = end + 4

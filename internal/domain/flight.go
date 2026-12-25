@@ -44,7 +44,7 @@ type FlightRequest struct {
 	Overwrite bool
 
 	// Photos are the files and directories of photos taken along the
-	// track (019-track-photos); empty means no photos, and the video is
+	// track (020-track-photos); empty means no photos, and the video is
 	// exactly the one drawn before that stage.
 	Photos []string
 

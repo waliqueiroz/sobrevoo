@@ -3,6 +3,7 @@ package photofile
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -20,21 +21,32 @@ type exifData struct {
 	latitude    float64
 	longitude   float64
 	hasPosition bool
+
+	// gpsInstant is GPSDateStamp+GPSTimeStamp, which EXIF records in
+	// UTC; hasGPSInstant says both were present and usable.
+	gpsInstant    time.Time
+	hasGPSInstant bool
 }
 
-// captureTime is the absolute instant the photo was taken: the recorded
-// wall-clock time in its recorded offset, or in local time when no usable
-// offset is recorded. It reports false when there is no usable
-// DateTimeOriginal.
+// captureTime is the absolute instant the photo was taken. The recorded
+// wall-clock time in its recorded offset wins. Without a usable offset,
+// the GPS date/time stamp — recorded in UTC, so it needs no offset and
+// does not depend on the machine's time zone — wins over reading the
+// wall-clock time as local time, which is the last resort. It reports
+// false when none of the three is usable.
 func (e exifData) captureTime() (time.Time, bool) {
+	if location, ok := parseOffset(e.offset); ok && e.dateTime != "" {
+		if takenAt, err := time.ParseInLocation("2006:01:02 15:04:05", e.dateTime, location); err == nil {
+			return takenAt, true
+		}
+	}
+	if e.hasGPSInstant {
+		return e.gpsInstant, true
+	}
 	if e.dateTime == "" {
 		return time.Time{}, false
 	}
-	location := time.Local
-	if parsed, ok := parseOffset(e.offset); ok {
-		location = parsed
-	}
-	takenAt, err := time.ParseInLocation("2006:01:02 15:04:05", e.dateTime, location)
+	takenAt, err := time.ParseInLocation("2006:01:02 15:04:05", e.dateTime, time.Local)
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -149,6 +161,8 @@ const (
 	tagGPSLatitude        = 0x0002
 	tagGPSLongitudeRef    = 0x0003
 	tagGPSLongitude       = 0x0004
+	tagGPSTimeStamp       = 0x0007
+	tagGPSDateStamp       = 0x001D
 )
 
 // parseTIFF reads the fields this adapter needs from a TIFF block: IFD0 for
@@ -189,6 +203,7 @@ func parseTIFF(data []byte) exifData {
 	if pointer, ok := tiff.long(ifd0, tagGPSIFD); ok {
 		if gpsIFD, ok := tiff.ifd(pointer); ok {
 			meta.latitude, meta.longitude, meta.hasPosition = tiff.position(gpsIFD)
+			meta.gpsInstant, meta.hasGPSInstant = tiff.gpsInstant(gpsIFD)
 		}
 	}
 
@@ -223,6 +238,34 @@ func (t tiffReader) position(gpsIFD map[uint16]tiffEntry) (float64, float64, boo
 		return 0, 0, false
 	}
 	return latitude, longitude, true
+}
+
+// gpsInstant reads GPSDateStamp ("2006:01:02") and GPSTimeStamp (hour,
+// minute and second rationals) as the UTC instant EXIF records them as.
+// Anything missing or out of range is no instant at all, never a guessed
+// one: a zeroed stamp some cameras write is not a capture time.
+func (t tiffReader) gpsInstant(gpsIFD map[uint16]tiffEntry) (time.Time, bool) {
+	date, ok := t.ascii(gpsIFD, tagGPSDateStamp)
+	if !ok {
+		return time.Time{}, false
+	}
+	day, err := time.Parse("2006:01:02", date)
+	if err != nil {
+		return time.Time{}, false
+	}
+	parts, ok := t.rationals(gpsIFD, tagGPSTimeStamp, 3)
+	if !ok {
+		return time.Time{}, false
+	}
+	hour, minute, second := parts[0], parts[1], parts[2]
+	if hour >= 24 || minute >= 60 || second >= 60 {
+		return time.Time{}, false
+	}
+	wholeSecond := math.Floor(second)
+	instant := time.Date(day.Year(), day.Month(), day.Day(),
+		int(hour), int(minute), int(wholeSecond),
+		int(math.Round((second-wholeSecond)*float64(time.Second))), time.UTC)
+	return instant, true
 }
 
 // coordinate reads one GPS coordinate — three rationals, degrees, minutes

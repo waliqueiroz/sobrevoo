@@ -173,7 +173,7 @@ type CameraPlan struct {
 	// ActivityStart is the absolute instant the activity began — the first
 	// point's timestamp — when TimeReference is TimeReferenceClock; nil
 	// when the reference is distance. It is what a photo's EXIF instant is
-	// matched against (019-track-photos): a frame's ActivityElapsed plus
+	// matched against (020-track-photos): a frame's ActivityElapsed plus
 	// this start is the real instant the frame shows.
 	ActivityStart *time.Time
 }

@@ -4,11 +4,13 @@
 // orientation applied and the longest side reduced to at most 2048 pixels.
 //
 // A photo is placed on the track by its capture time, so a file without a
-// usable EXIF DateTimeOriginal is never guessed at: it is skipped with a
-// warning. When the file also carries OffsetTimeOriginal, the capture time
-// is read in that offset; without an offset, the recorded wall-clock time is
-// interpreted as local time on this machine (time.Local), which is right
-// when the photos are read in the time zone they were taken in. PNG files
+// usable EXIF capture time is never guessed at: it is skipped with a
+// warning. When the file carries OffsetTimeOriginal, DateTimeOriginal is
+// read in that offset; without a usable offset, the GPS date/time stamp
+// (recorded in UTC) is the capture time when present; otherwise the
+// recorded wall-clock time is interpreted as local time on this machine
+// (time.Local), which is right when the photos are read in the time zone
+// they were taken in. PNG files
 // have no standard EXIF here: only an eXIf chunk, when present, gives a PNG
 // a capture time; a PNG without one is skipped with a warning saying so.
 package photofile

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// PhotoMode tells how a photo card meets the flight (019-track-photos):
+// PhotoMode tells how a photo card meets the flight (020-track-photos):
 // overlay draws the card over the moving flight — the default, the fluid
 // behavior the prototypes validated — and pause freezes the flight at the
 // photo's instant while the card is on screen.
@@ -38,11 +38,14 @@ func ParsePhotoMode(name string) (PhotoMode, error) {
 // PhotoConfig is how photos are shown: the mode and how long each card
 // stays. CardDuration is the card's time on screen in overlay mode;
 // PauseDuration is how long the flight freezes per photo in pause mode.
-// The fades are fixed drawing constants, not configuration.
+// TimeShift corrects a camera clock that was off — added to every photo's
+// instant before it is matched to the track, zero by default. The fades
+// are fixed drawing constants, not configuration.
 type PhotoConfig struct {
 	Mode          PhotoMode
 	CardDuration  time.Duration
 	PauseDuration time.Duration
+	TimeShift     time.Duration
 }
 
 // DefaultPhotoConfig is the behavior the prototypes validated: overlay,
@@ -72,9 +75,13 @@ func (c PhotoConfig) Validate() error {
 // Fingerprint is a canonical text of the configuration, which takes part in
 // the identification of a set of frames (FrameSetID).
 func (c PhotoConfig) Fingerprint() string {
-	return string(c.Mode) + "|" +
+	fingerprint := string(c.Mode) + "|" +
 		strconv.FormatInt(int64(c.CardDuration), 10) + "|" +
 		strconv.FormatInt(int64(c.PauseDuration), 10)
+	if c.TimeShift != 0 {
+		fingerprint += "|shift=" + strconv.FormatInt(int64(c.TimeShift), 10)
+	}
+	return fingerprint
 }
 
 // PhotoImage is a decoded photo: Width×Height pixels, row-major.
@@ -136,10 +143,13 @@ type PlacedPhoto struct {
 // the plan's ActivityStart is an activity elapsed, and the frame whose
 // ActivityElapsed is nearest is its frame. Photos taken before the activity
 // started or after it ended are warnings, left out — a position is never
-// invented for them. The result is ordered by instant. A plan without an
-// activity start (its time reference is distance) cannot place photos at
-// all: ErrPhotosRequireClock.
-func PlacePhotos(plan CameraPlan, photos []Photo) ([]PlacedPhoto, []PhotoWarning, error) {
+// invented for them. In overlay mode a photo whose card the queue pushes
+// past the end of the flight is likewise a warning, left out: it is not
+// counted as placed and gets no pin, rather than vanishing in silence
+// (pause mode always fits, by lengthening the video). The result is
+// ordered by instant. A plan without an activity start (its time reference
+// is distance) cannot place photos at all: ErrPhotosRequireClock.
+func PlacePhotos(plan CameraPlan, photos []Photo, config PhotoConfig) ([]PlacedPhoto, []PhotoWarning, error) {
 	if plan.ActivityStart == nil {
 		return nil, nil, fmt.Errorf("%w: the track has no timestamps, so a photo cannot be matched to it by the clock", ErrPhotosRequireClock)
 	}
@@ -176,6 +186,22 @@ func PlacePhotos(plan CameraPlan, photos []Photo) ([]PlacedPhoto, []PhotoWarning
 			Latitude:   latitude,
 			Longitude:  longitude,
 		})
+	}
+
+	if config.Mode != PhotoModePause {
+		starts := overlayCardStarts(len(plan.Frames), placed, framesForDuration(plan, config.CardDuration))
+		shown := placed[:0]
+		for i, photo := range placed {
+			if starts[i] < 0 {
+				warnings = append(warnings, PhotoWarning{
+					Name:   photo.Photo.Name,
+					Reason: "its card does not fit before the end of the flight in overlay mode; left out — use --photo-mode pause or a shorter --photo-duration to show it",
+				})
+				continue
+			}
+			shown = append(shown, photo)
+		}
+		placed = shown
 	}
 	return placed, warnings, nil
 }
@@ -269,7 +295,8 @@ type OutputFrame struct {
 // card states, under config. In overlay mode the output is the plan itself,
 // frame for frame, with each card centered on its photo's frame; cards that
 // would overlap queue — the next starts right after the previous leaves,
-// accepting the delay the prototypes showed. In pause mode each photo
+// accepting the delay the prototypes showed — and a card at the end is
+// pulled back to fit whole, without overlapping the previous one. In pause mode each photo
 // inserts PauseDuration of frozen frames at its instant, the card fading
 // and scaling in and out inside the pause; the flight resumes where it
 // stopped, so the video grows by the pauses and nothing is ever delayed.
@@ -282,18 +309,48 @@ const (
 )
 
 func PhotoTimeline(plan CameraPlan, placed []PlacedPhoto, config PhotoConfig) []OutputFrame {
+	if config.Mode == PhotoModePause {
+		return pauseTimeline(plan, placed, framesForDuration(plan, config.PauseDuration), framesForDuration(plan, PhotoFadePause))
+	}
+	return overlayTimeline(plan, placed, framesForDuration(plan, config.CardDuration), framesForDuration(plan, PhotoFadeOverlay))
+}
+
+// framesForDuration is how many output frames a duration lasts at the
+// plan's frame rate, at least one.
+func framesForDuration(plan CameraPlan, d time.Duration) int {
 	frameRate := plan.Parameters.FrameRate
 	if frameRate <= 0 {
 		frameRate = 30
 	}
-	framesFor := func(d time.Duration) int {
-		return max(1, int(math.Round(d.Seconds()*frameRate)))
-	}
+	return max(1, int(math.Round(d.Seconds()*frameRate)))
+}
 
-	if config.Mode == PhotoModePause {
-		return pauseTimeline(plan, placed, framesFor(config.PauseDuration), framesFor(PhotoFadePause))
+// overlayCardStarts is where each placed photo's card starts in overlay
+// mode, or -1 for a card the queue pushes past the end of the flight.
+// Cards queue: each starts centered on its photo's frame, or right after
+// the previous card leaves, whichever is later. A card that would run past
+// the end is pulled back to end with the flight — the last frame's photo
+// gets its whole card — but never back over the previous card: when the
+// queue leaves no frame at all, the card does not fit (-1) and PlacePhotos
+// leaves that photo out with a warning. A card the queue leaves only part
+// of the end for still shows, cut by the end of the flight.
+func overlayCardStarts(frameCount int, placed []PlacedPhoto, cardFrames int) []int {
+	starts := make([]int, len(placed))
+	nextFree := 0
+	for i, photo := range placed {
+		start := max(photo.FrameIndex-cardFrames/2, nextFree)
+		if start+cardFrames > frameCount {
+			start = max(nextFree, frameCount-cardFrames)
+		}
+		if start >= frameCount {
+			starts[i] = -1
+			continue
+		}
+		start = max(start, 0)
+		starts[i] = start
+		nextFree = min(start+cardFrames, frameCount)
 	}
-	return overlayTimeline(plan, placed, framesFor(config.CardDuration), framesFor(PhotoFadeOverlay))
+	return starts
 }
 
 func overlayTimeline(plan CameraPlan, placed []PlacedPhoto, cardFrames, fadeFrames int) []OutputFrame {
@@ -302,23 +359,15 @@ func overlayTimeline(plan CameraPlan, placed []PlacedPhoto, cardFrames, fadeFram
 		output[i].PlanIndex = i
 	}
 
-	// Cards queue: each starts at its centered position, or right after the
-	// previous card leaves, whichever is later.
-	nextFree := 0
-	for photoIndex, photo := range placed {
-		start := photo.FrameIndex - cardFrames/2
-		if start < nextFree {
-			start = nextFree
-		}
+	for photoIndex, start := range overlayCardStarts(len(output), placed, cardFrames) {
 		if start < 0 {
-			start = 0
+			continue // PlacePhotos leaves such a photo out, with a warning
 		}
 		end := min(start+cardFrames, len(output))
 		for frame := start; frame < end; frame++ {
 			alpha := fadeAlpha(frame-start, end-start, fadeFrames)
 			output[frame].Card = &CardState{PhotoIndex: photoIndex, Alpha: alpha, Scale: 1}
 		}
-		nextFree = end
 	}
 	return output
 }

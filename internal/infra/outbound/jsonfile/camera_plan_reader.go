@@ -50,7 +50,10 @@ type readSummary struct {
 	TimeFallbackReason string     `json:"time_fallback_reason"`
 	SmoothedSpans      []readSpan `json:"smoothed_spans"`
 	ElevationAvailable *bool      `json:"elevation_available"`
-	ActivityStart      *string    `json:"activity_start"`
+	// ActivityStart is raw so an absent field (nil) is told from an
+	// explicit null (plan-file-v4.md): the field is required, null only
+	// when the time reference is distance.
+	ActivityStart json.RawMessage `json:"activity_start"`
 }
 
 type readCamera struct {
@@ -122,6 +125,8 @@ func (CameraPlanReader) Read(path string) (domain.CameraPlan, error) {
 		return domain.CameraPlan{}, invalidPlanFile("summary.frame_count is %d but the file lists %d frames", *file.Summary.FrameCount, len(file.Frames))
 	case file.Summary.ElevationAvailable == nil:
 		return domain.CameraPlan{}, invalidPlanFile("summary.elevation_available is missing")
+	case file.Summary.ActivityStart == nil:
+		return domain.CameraPlan{}, invalidPlanFile("summary.activity_start is missing")
 	}
 
 	frames := make([]domain.CameraFrame, len(file.Frames))
@@ -201,12 +206,26 @@ func (CameraPlanReader) Read(path string) (domain.CameraPlan, error) {
 		spans,
 		*file.Summary.ElevationAvailable,
 	)
-	if file.Summary.ActivityStart != nil {
-		start, err := time.Parse(time.RFC3339Nano, *file.Summary.ActivityStart)
+	if string(file.Summary.ActivityStart) != "null" {
+		var text string
+		if err := json.Unmarshal(file.Summary.ActivityStart, &text); err != nil {
+			return domain.CameraPlan{}, invalidPlanFile("summary.activity_start: %v", err)
+		}
+		start, err := time.Parse(time.RFC3339Nano, text)
 		if err != nil {
 			return domain.CameraPlan{}, invalidPlanFile("summary.activity_start: %v", err)
 		}
 		plan.ActivityStart = &start
+	}
+	switch plan.Summary.TimeReference {
+	case domain.TimeReferenceClock:
+		if plan.ActivityStart == nil {
+			return domain.CameraPlan{}, invalidPlanFile("summary.activity_start is null but summary.time_reference is clock")
+		}
+	case domain.TimeReferenceDistance:
+		if plan.ActivityStart != nil {
+			return domain.CameraPlan{}, invalidPlanFile("summary.activity_start is set but summary.time_reference is distance")
+		}
 	}
 	return plan, nil
 }

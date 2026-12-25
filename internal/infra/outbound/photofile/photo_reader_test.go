@@ -63,6 +63,86 @@ func Test_Reader_Read(t *testing.T) {
 		assert.True(t, photos[0].TakenAt.Location() == time.Local)
 	})
 
+	t.Run("should read the GPS date and time stamp as UTC when no offset is recorded", func(t *testing.T) {
+		// given: wall clock 10:30 with no offset, GPS stamp 13:30 UTC —
+		// the same instant in Bahia, but only the GPS stamp says so
+		// without depending on this machine's time zone
+		dir := t.TempDir()
+		exif := newEXIFBuilder().WithDateTime("2026:12:24 10:30:00").
+			WithGPSDateStamp("2026:12:24").
+			WithGPSTimeStamp([3][2]uint32{{13, 1}, {30, 1}, {15, 2}}).
+			Build()
+		path := writePhotoFile(t, dir, "photo.jpg", jpegBytes(t, solidImage(8, 8, red), exif))
+
+		// when
+		photos, warnings, err := photofile.NewReader().Read([]string{path})
+
+		// then
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		require.Len(t, photos, 1)
+		expected := time.Date(2026, 12, 24, 13, 30, 7, 500*1000*1000, time.UTC)
+		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
+	})
+
+	t.Run("should prefer the recorded offset over the GPS stamp", func(t *testing.T) {
+		// given
+		dir := t.TempDir()
+		exif := newEXIFBuilder().WithDateTime("2026:12:24 10:30:00").WithOffset("-03:00").
+			WithGPSDateStamp("2026:12:24").
+			WithGPSTimeStamp([3][2]uint32{{20, 1}, {0, 1}, {0, 1}}).
+			Build()
+		path := writePhotoFile(t, dir, "photo.jpg", jpegBytes(t, solidImage(8, 8, red), exif))
+
+		// when
+		photos, _, err := photofile.NewReader().Read([]string{path})
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, photos, 1)
+		expected := time.Date(2026, 12, 24, 13, 30, 0, 0, time.UTC)
+		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
+	})
+
+	t.Run("should use the GPS stamp when there is no DateTimeOriginal", func(t *testing.T) {
+		// given
+		dir := t.TempDir()
+		exif := newEXIFBuilder().WithDateTime("").
+			WithGPSDateStamp("2026:12:24").
+			WithGPSTimeStamp([3][2]uint32{{13, 1}, {30, 1}, {0, 1}}).
+			Build()
+		path := writePhotoFile(t, dir, "photo.jpg", jpegBytes(t, solidImage(8, 8, red), exif))
+
+		// when
+		photos, warnings, err := photofile.NewReader().Read([]string{path})
+
+		// then
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		require.Len(t, photos, 1)
+		expected := time.Date(2026, 12, 24, 13, 30, 0, 0, time.UTC)
+		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
+	})
+
+	t.Run("should ignore an out-of-range GPS stamp and fall back to local time", func(t *testing.T) {
+		// given
+		dir := t.TempDir()
+		exif := newEXIFBuilder().WithDateTime("2026:12:24 10:30:00").
+			WithGPSDateStamp("2026:12:24").
+			WithGPSTimeStamp([3][2]uint32{{25, 1}, {0, 1}, {0, 1}}).
+			Build()
+		path := writePhotoFile(t, dir, "photo.jpg", jpegBytes(t, solidImage(8, 8, red), exif))
+
+		// when
+		photos, _, err := photofile.NewReader().Read([]string{path})
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, photos, 1)
+		expected := time.Date(2026, 12, 24, 10, 30, 0, 0, time.Local)
+		assert.True(t, photos[0].TakenAt.Equal(expected), "taken at %v, want %v", photos[0].TakenAt, expected)
+	})
+
 	t.Run("should read a north and east GPS position as positive", func(t *testing.T) {
 		// given
 		dir := t.TempDir()
@@ -524,6 +604,9 @@ type exifBuilder struct {
 	longitudeRef string
 	longitude    [3][2]uint32
 	hasLongitude bool
+	gpsDate      string
+	gpsTime      [3][2]uint32
+	hasGPSTime   bool
 }
 
 func newEXIFBuilder() *exifBuilder {
@@ -557,6 +640,16 @@ func (b *exifBuilder) WithLatitude(ref string, degreesMinutesSeconds [3][2]uint3
 
 func (b *exifBuilder) WithLongitude(ref string, degreesMinutesSeconds [3][2]uint32) *exifBuilder {
 	b.longitudeRef, b.longitude, b.hasLongitude = ref, degreesMinutesSeconds, true
+	return b
+}
+
+func (b *exifBuilder) WithGPSDateStamp(date string) *exifBuilder {
+	b.gpsDate = date
+	return b
+}
+
+func (b *exifBuilder) WithGPSTimeStamp(hoursMinutesSeconds [3][2]uint32) *exifBuilder {
+	b.gpsTime, b.hasGPSTime = hoursMinutesSeconds, true
 	return b
 }
 
@@ -605,6 +698,12 @@ func (b *exifBuilder) Build() []byte {
 	}
 	if b.hasLongitude {
 		gpsEntries = append(gpsEntries, ascii(0x0003, b.longitudeRef), rationals(0x0004, b.longitude))
+	}
+	if b.hasGPSTime {
+		gpsEntries = append(gpsEntries, rationals(0x0007, b.gpsTime))
+	}
+	if b.gpsDate != "" {
+		gpsEntries = append(gpsEntries, ascii(0x001D, b.gpsDate))
 	}
 
 	ifd0Count := 0

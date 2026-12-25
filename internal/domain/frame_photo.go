@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-// The fixed look of the photo pins and card (019-track-photos), validated
+// The fixed look of the photo pins and card (020-track-photos), validated
 // by the prototypes: a white pin with a dark camera pictogram standing on
 // the trail, amber while its card is up, and a white-bordered card
 // anchored at the bottom. No line joins pin to card — the user rejected

@@ -20,7 +20,7 @@ import (
 func executeVideoWith(t *testing.T, m videoCommandMocks, options []cli.RenderOption, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
-	var cmd *cobra.Command = cli.NewVideoCommand(m.planService, m.videoService, m.photoService, domain.VideoQualityMedium, domain.DefaultPhotoConfig(), options...)
+	var cmd *cobra.Command = cli.NewVideoCommand(m.planService, m.videoService, domain.VideoQualityMedium, options...)
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)

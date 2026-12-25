@@ -176,7 +176,7 @@ func domainVideoQuality(level config.Level) domain.VideoQuality {
 }
 
 // domainPhotoConfig is how track photos are shown when the user chooses
-// nothing (019-track-photos).
+// nothing (020-track-photos).
 func domainPhotoConfig(defaults config.PhotoDefaults) domain.PhotoConfig {
 	mode := domain.PhotoModeOverlay
 	if defaults.Mode == config.PhotoModePause {

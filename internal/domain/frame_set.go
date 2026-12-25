@@ -55,23 +55,34 @@ type FrameExporter interface {
 }
 
 // FrameMark is what a frame says about itself, inside its image: the set it
-// belongs to and the plan it was drawn from. The plan is what lets the stage
-// that joins the frames into a video tell, without the slice, that they are the
-// ones of the plan it was given.
+// belongs to, the plan it was drawn from, and how many frames the whole set
+// holds. The plan is what lets the stage that joins the frames into a video
+// tell, without the slice, that they are the ones of the plan it was given;
+// the count is what lets it tell a complete set from one cut short — in
+// photo pause mode the set is longer than the plan, and the count cannot be
+// read off the plan or the directory listing (a listing cut short at the
+// tail looks complete). It is not part of the set identification: the count
+// follows from the plan and the photos the identification already covers.
 type FrameMark struct {
 	SetID FrameSetID
 
 	// PlanID is the CameraPlan.ID of the plan the frame was drawn from.
 	PlanID string
+
+	// FrameCount is how many output frames the set holds; zero in a frame
+	// drawn before marks carried it.
+	FrameCount int
 }
 
 // NewFrameMark is the mark of the frames of plan drawn from slice at
-// resolution, with appearance and overlay: the set they belong to and the
-// identification of the plan.
-func NewFrameMark(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos ...PhotoSet) FrameMark {
+// resolution, with appearance and overlay: the set they belong to, the
+// identification of the plan, and frameCount, how many output frames the
+// set holds.
+func NewFrameMark(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, frameCount int, photos ...PhotoSet) FrameMark {
 	return FrameMark{
-		SetID:  NewFrameSetID(plan, slice, resolution, tuning, appearance, overlay, photos...),
-		PlanID: plan.ID(),
+		SetID:      NewFrameSetID(plan, slice, resolution, tuning, appearance, overlay, photos...),
+		PlanID:     plan.ID(),
+		FrameCount: frameCount,
 	}
 }
 
@@ -108,7 +119,7 @@ func newFrameSetID(version int, plan CameraPlan, slice GeoSlice, resolution Reso
 	writeText(appearance.Fingerprint())
 	writeText(overlay.Fingerprint())
 	// Photos join the identity only when there are some, so a set drawn
-	// without them keeps the identification it always had (019-track-photos).
+	// without them keeps the identification it always had (020-track-photos).
 	for _, set := range photos {
 		if fingerprint := set.Fingerprint(); fingerprint != "" {
 			writeText(fingerprint)
@@ -128,7 +139,7 @@ const (
 // way a tool that reads a sequence of images asks for the files of the frames.
 const FrameFilePattern = frameFilePrefix + "%06d" + frameFileSuffix
 
-// FrameFileName is the name of the file of a frame: its number in the plan, in
+// FrameFileName is the name of the file of a frame: its output number, in
 // six digits — the plan has at most 432 000 frames — so the names sort in the
 // order of the frames.
 func FrameFileName(index int) string {
@@ -150,7 +161,8 @@ func ParseFrameFileName(name string) (index int, ok bool) {
 	return index, err == nil
 }
 
-// ParseFrameNumber reads the number of a frame of a plan of frameCount frames.
+// ParseFrameNumber reads the number of an output frame of a flight of
+// frameCount output frames (more than the plan's, in photo pause mode).
 // The error is ErrFrameOutOfRange, saying what was wrong: text that is not a
 // whole number, or a number outside 0 to frameCount-1.
 func ParseFrameNumber(text string, frameCount int) (int, error) {
@@ -161,13 +173,14 @@ func ParseFrameNumber(text string, frameCount int) (int, error) {
 
 	number, err := strconv.Atoi(text)
 	if err != nil || number < 0 || number >= frameCount {
-		return 0, fmt.Errorf("%w: %s is not a frame of the plan, which has frames 0 to %d", ErrFrameOutOfRange, text, frameCount-1)
+		return 0, fmt.Errorf("%w: %s is not a frame of the output, which has frames 0 to %d", ErrFrameOutOfRange, text, frameCount-1)
 	}
 	return number, nil
 }
 
-// SingleFrameRequest asks for one frame of a plan: Number is its index in the
-// plan.
+// SingleFrameRequest asks for one frame of a plan: Number is its index in
+// the output — the plan's own numbering without photos, and with the
+// frozen pause frames numbered in when photos pause the flight.
 type SingleFrameRequest struct {
 	Number     int
 	Path       string
@@ -176,10 +189,9 @@ type SingleFrameRequest struct {
 	Overlay    OverlayConfig
 	Overwrite  bool
 
-	// Photos is the photo set drawn on the frame (019-track-photos); the
-	// card shown is the overlay schedule's state at Number, whatever the
-	// configured mode — a pause is a property of a sequence, not of one
-	// frame.
+	// Photos is the photo set drawn on the frame (020-track-photos); the
+	// card shown is the configured mode's timeline state at Number, so a
+	// number inside a pause draws the frozen frame and its card.
 	Photos PhotoSet
 }
 
@@ -191,7 +203,7 @@ type FrameSetRequest struct {
 	Overlay    OverlayConfig
 	Overwrite  bool
 
-	// Photos is the photo set drawn on the frames (019-track-photos). In
+	// Photos is the photo set drawn on the frames (020-track-photos). In
 	// pause mode the set has more frames than the plan — the frozen
 	// instants — numbered in output order.
 	Photos PhotoSet
@@ -212,6 +224,11 @@ type FrameFile struct {
 	// empty when the frame is this tool's but does not say it (one drawn before
 	// frames carried it).
 	PlanID string
+
+	// FrameCount is how many output frames the frame says its set holds;
+	// zero when the frame does not say it (one drawn before marks carried
+	// it).
+	FrameCount int
 
 	// Width and Height are the size the header of the image gives; 0 when the
 	// header cannot be read.
