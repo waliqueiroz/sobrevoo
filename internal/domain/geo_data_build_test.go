@@ -1,0 +1,597 @@
+package domain_test
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/waliqueiroz/sobrevoo/internal/domain"
+	"github.com/waliqueiroz/sobrevoo/internal/domain/builddomain"
+)
+
+func Test_NewGeoDataBuildRequest(t *testing.T) {
+	t.Run("should build the request from valid values", func(t *testing.T) {
+		// given / when
+		request, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, domain.GeoDataBuildRequest{
+			Name:            "itaquara",
+			Style:           domain.BuildStyleHybrid,
+			Target:          domain.BuildTargetBoth,
+			Labels:          domain.LabelModePlaces,
+			MarginMeters:    6000,
+			MaxCloudPercent: 20,
+			Force:           false,
+		}, request)
+	})
+
+	t.Run("should refuse an empty name", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a name that is only spaces", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("   ", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a name with a path separator, since it becomes a file name", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("bahia/itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "bahia/itaquara")
+	})
+
+	t.Run("should refuse an unknown style, saying the accepted ones", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyle("watercolor"), domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "watercolor")
+		assert.ErrorContains(t, err, "hybrid")
+	})
+
+	t.Run("should refuse an unknown target", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTarget("everything"), domain.LabelModePlaces, 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse an unknown label mode", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelMode("streets"), 6000, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a negative margin", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, -1, 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a margin that is not a number", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, math.NaN(), 20, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should accept a zero margin", func(t *testing.T) {
+		// given / when
+		request, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleMap, domain.BuildTargetBaseMap, domain.LabelModeNone, 0, 20, true)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, 0.0, request.MarginMeters)
+	})
+
+	t.Run("should refuse a cloud limit above 100 percent", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 101, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a negative cloud limit", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, -5, false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a cloud limit that is not a number", func(t *testing.T) {
+		// given / when
+		_, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, math.NaN(), false)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+}
+
+func Test_GeoDataBuildRequest_Names(t *testing.T) {
+	t.Run("should name the base map after the request and the elevation after it too", func(t *testing.T) {
+		// given
+		request, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+		require.NoError(t, err)
+
+		// when / then
+		assert.Equal(t, "itaquara", request.BaseMapName())
+		assert.Equal(t, "itaquara-elevation", request.ElevationName())
+	})
+}
+
+func Test_BuildTarget_Includes(t *testing.T) {
+	t.Run("should include both files for the both target", func(t *testing.T) {
+		// given / when / then
+		assert.True(t, domain.BuildTargetBoth.IncludesBaseMap())
+		assert.True(t, domain.BuildTargetBoth.IncludesElevation())
+	})
+
+	t.Run("should include only the base map for the base-map target", func(t *testing.T) {
+		// given / when / then
+		assert.True(t, domain.BuildTargetBaseMap.IncludesBaseMap())
+		assert.False(t, domain.BuildTargetBaseMap.IncludesElevation())
+	})
+
+	t.Run("should include only the elevation for the elevation target", func(t *testing.T) {
+		// given / when / then
+		assert.False(t, domain.BuildTargetElevation.IncludesBaseMap())
+		assert.True(t, domain.BuildTargetElevation.IncludesElevation())
+	})
+}
+
+// buildArea is the area the scene and conflict scenarios build for.
+var buildArea = domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 11}
+
+func scene(id string, cloud float64, footprint domain.BoundingBox) domain.SatelliteScene {
+	return domain.SatelliteScene{
+		ID:                id,
+		Date:              time.Date(2026, time.November, 30, 0, 0, 0, 0, time.UTC),
+		CloudCoverPercent: cloud,
+		ImageURL:          "https://example.invalid/" + id + ".tif",
+		Footprint:         footprint,
+	}
+}
+
+func Test_SelectScenes(t *testing.T) {
+	covering := domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 9, MaxLongitude: 12}
+
+	t.Run("should pick the least cloudy scene that covers the whole area", func(t *testing.T) {
+		// given
+		cloudier := scene("cloudier", 15, covering)
+		clearer := scene("clearer", 3, covering)
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{cloudier, clearer}, buildArea)
+
+		// then
+		require.Len(t, selected, 1)
+		assert.Equal(t, "clearer", selected[0].ID)
+	})
+
+	t.Run("should skip a clearer scene that does not cover the area", func(t *testing.T) {
+		// given
+		partial := scene("partial", 1, domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 10.5})
+		whole := scene("whole", 12, covering)
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{partial, whole}, buildArea)
+
+		// then
+		require.Len(t, selected, 1)
+		assert.Equal(t, "whole", selected[0].ID)
+	})
+
+	t.Run("should pick two complementary scenes when none covers alone", func(t *testing.T) {
+		// given
+		west := scene("west", 4, domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 9, MaxLongitude: 10.6})
+		east := scene("east", 6, domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 10.4, MaxLongitude: 12})
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{east, west}, buildArea)
+
+		// then
+		require.Len(t, selected, 2)
+		assert.Equal(t, "west", selected[0].ID)
+		assert.Equal(t, "east", selected[1].ID)
+	})
+
+	t.Run("should not pick two scenes that leave a gap in the middle", func(t *testing.T) {
+		// given: the corners are covered, the middle strip is not
+		west := scene("west", 4, domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 9, MaxLongitude: 10.4})
+		east := scene("east", 6, domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 10.6, MaxLongitude: 12})
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{west, east}, buildArea)
+
+		// then
+		assert.Nil(t, selected)
+	})
+
+	t.Run("should return nothing when there are no scenes", func(t *testing.T) {
+		// given / when
+		selected := domain.SelectScenes(nil, buildArea)
+
+		// then
+		assert.Nil(t, selected)
+	})
+
+	t.Run("should leave the given scenes in their order", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{scene("cloudier", 15, covering), scene("clearer", 3, covering)}
+
+		// when
+		domain.SelectScenes(scenes, buildArea)
+
+		// then
+		assert.Equal(t, "cloudier", scenes[0].ID)
+		assert.Equal(t, "clearer", scenes[1].ID)
+	})
+}
+
+func Test_BoundingBox_Expanded(t *testing.T) {
+	t.Run("should grow the box by the margin on every side", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 11}
+
+		// when
+		expanded, err := box.Expanded(domain.MetersPerDegree)
+
+		// then: one degree of latitude on each side, and more than a degree
+		// of longitude, which is shorter at this latitude
+		require.NoError(t, err)
+		assert.InDelta(t, 39, expanded.MinLatitude, 1e-9)
+		assert.InDelta(t, 42, expanded.MaxLatitude, 1e-9)
+		assert.Less(t, expanded.MinLongitude, 9.0)
+		assert.Greater(t, expanded.MaxLongitude, 12.0)
+		assert.InDelta(t, 10-expanded.MinLongitude, expanded.MaxLongitude-11, 1e-9)
+		assert.False(t, expanded.CrossesAntimeridian)
+	})
+
+	t.Run("should return the box itself for a zero margin", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 11}
+
+		// when
+		expanded, err := box.Expanded(0)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, box, expanded)
+	})
+
+	t.Run("should refuse a box crossing the antimeridian", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: -17, MaxLatitude: -16, MinLongitude: 179, MaxLongitude: -179, CrossesAntimeridian: true}
+
+		// when
+		_, err := box.Expanded(6000)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "antimeridian")
+	})
+
+	t.Run("should refuse an expansion that would cross the antimeridian", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 179.9, MaxLongitude: 179.99}
+
+		// when
+		_, err := box.Expanded(60000)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "antimeridian")
+	})
+
+	t.Run("should refuse an expansion that would reach a pole", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: 88, MaxLatitude: 89.9, MinLongitude: 10, MaxLongitude: 11}
+
+		// when
+		_, err := box.Expanded(60000)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "pole")
+	})
+
+	t.Run("should refuse a negative margin", func(t *testing.T) {
+		// given
+		box := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 11}
+
+		// when
+		_, err := box.Expanded(-1)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+}
+
+func Test_GeoDataBuildRequest_EnsureNoConflicts(t *testing.T) {
+	request := func(target domain.BuildTarget, force bool) domain.GeoDataBuildRequest {
+		built, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, target, domain.LabelModePlaces, 6000, 20, force)
+		require.NoError(t, err)
+		return built
+	}
+	covering := domain.BoundingBox{MinLatitude: 39, MaxLatitude: 42, MinLongitude: 9, MaxLongitude: 12}
+
+	t.Run("should accept an empty registry", func(t *testing.T) {
+		// given / when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, nil, nil)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should refuse a base map name that is already registered", func(t *testing.T) {
+		// given
+		registered := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("itaquara").Build()}
+
+		// when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, registered, nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrDataSourceNameAlreadyUsed)
+		assert.ErrorContains(t, err, "itaquara")
+	})
+
+	t.Run("should refuse an elevation name that is already registered", func(t *testing.T) {
+		// given
+		registered := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("itaquara-elevation").WithType(domain.DataTypeElevation).Build()}
+
+		// when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, registered, nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrDataSourceNameAlreadyUsed)
+		assert.ErrorContains(t, err, "itaquara-elevation")
+	})
+
+	t.Run("should not mind a used name the target does not build", func(t *testing.T) {
+		// given: the base map name is taken, but only the elevation is built
+		registered := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("itaquara").Build()}
+
+		// when
+		err := request(domain.BuildTargetElevation, false).EnsureNoConflicts(buildArea, registered, nil)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should refuse when an available base map already covers the area", func(t *testing.T) {
+		// given
+		available := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("europa").WithType(domain.DataTypeBaseMap).WithBoundingBox(covering).Build()}
+
+		// when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, available, available)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
+		assert.ErrorContains(t, err, "europa")
+	})
+
+	t.Run("should refuse when an available elevation already covers the area and the elevation is requested", func(t *testing.T) {
+		// given
+		available := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("relevo").WithType(domain.DataTypeElevation).WithBoundingBox(covering).Build()}
+
+		// when
+		err := request(domain.BuildTargetElevation, false).EnsureNoConflicts(buildArea, available, available)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
+	})
+
+	t.Run("should not mind a covering source of a type the target does not build", func(t *testing.T) {
+		// given: a covering elevation, but only the base map is built
+		available := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("relevo").WithType(domain.DataTypeElevation).WithBoundingBox(covering).Build()}
+
+		// when
+		err := request(domain.BuildTargetBaseMap, false).EnsureNoConflicts(buildArea, available, available)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should not mind a covering source whose file is gone", func(t *testing.T) {
+		// given: registered, but not among the available ones
+		registered := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("europa").WithType(domain.DataTypeBaseMap).WithBoundingBox(covering).Build()}
+
+		// when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, registered, nil)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should not mind a source that covers only part of the area", func(t *testing.T) {
+		// given
+		partial := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 40.5, MinLongitude: 10, MaxLongitude: 11}
+		available := []domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().WithName("pedaco").WithType(domain.DataTypeBaseMap).WithBoundingBox(partial).Build()}
+
+		// when
+		err := request(domain.BuildTargetBoth, false).EnsureNoConflicts(buildArea, available, available)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should accept used names and covering sources when forced", func(t *testing.T) {
+		// given
+		registered := []domain.GeoDataSource{
+			builddomain.NewGeoDataSourceBuilder().WithName("itaquara").WithType(domain.DataTypeBaseMap).WithBoundingBox(covering).Build(),
+			builddomain.NewGeoDataSourceBuilder().WithName("itaquara-elevation").WithType(domain.DataTypeElevation).WithBoundingBox(covering).Build(),
+		}
+
+		// when
+		err := request(domain.BuildTargetBoth, true).EnsureNoConflicts(buildArea, registered, registered)
+
+		// then
+		assert.NoError(t, err)
+	})
+}
+
+func Test_GeoDataBuildRequest_AttributionAndOrigin(t *testing.T) {
+	request := func(style domain.BuildStyle) domain.GeoDataBuildRequest {
+		built, err := domain.NewGeoDataBuildRequest("itaquara", style, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+		require.NoError(t, err)
+		return built
+	}
+	one := []domain.SatelliteScene{scene("S2A_MSIL2A_20261130", 3, buildArea)}
+
+	t.Run("should credit the satellite data and OpenStreetMap for the hybrid style", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, "Contains modified Copernicus Sentinel data 2026; © OpenStreetMap contributors",
+			request(domain.BuildStyleHybrid).BaseMapAttribution(one))
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A_MSIL2A_20261130 2026-11-30 + OpenStreetMap (hybrid)",
+			request(domain.BuildStyleHybrid).BaseMapOrigin(one))
+	})
+
+	t.Run("should credit only the satellite data for the satellite style", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, "Contains modified Copernicus Sentinel data 2026",
+			request(domain.BuildStyleSatellite).BaseMapAttribution(one))
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A_MSIL2A_20261130 2026-11-30 (satellite)",
+			request(domain.BuildStyleSatellite).BaseMapOrigin(one))
+	})
+
+	t.Run("should credit OpenStreetMap and the elevation for the map style", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, "© OpenStreetMap contributors; Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus",
+			request(domain.BuildStyleMap).BaseMapAttribution(nil))
+		assert.Equal(t, "built by geodata build: OpenStreetMap + Copernicus DEM GLO-30 hillshade (map)",
+			request(domain.BuildStyleMap).BaseMapOrigin(nil))
+	})
+
+	t.Run("should name both scenes of a mosaic in the origin", func(t *testing.T) {
+		// given
+		two := []domain.SatelliteScene{one[0], scene("S2B_MSIL2A_20261201", 5, buildArea)}
+
+		// when / then
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A_MSIL2A_20261130 2026-11-30, S2B_MSIL2A_20261201 2026-11-30 + OpenStreetMap (hybrid)",
+			request(domain.BuildStyleHybrid).BaseMapOrigin(two))
+	})
+
+	t.Run("should credit the elevation data in the elevation origin", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, "built by geodata build: Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus",
+			request(domain.BuildStyleHybrid).ElevationOrigin())
+	})
+}
+
+func Test_BuildWarnings(t *testing.T) {
+	roads := func(count int) []domain.VectorFeature {
+		features := make([]domain.VectorFeature, count)
+		for i := range features {
+			features[i] = domain.VectorFeature{Kind: domain.FeatureKindRoad, Class: "residential"}
+		}
+		return features
+	}
+
+	t.Run("should warn about a scene cloudier than a tenth", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{scene("cloudy", 15, buildArea)}
+
+		// when
+		warnings := domain.BuildWarnings(domain.BuildStyleHybrid, scenes, roads(30))
+
+		// then
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "cloudy")
+		assert.Contains(t, warnings[0], "15.0%")
+	})
+
+	t.Run("should not warn about a scene at exactly a tenth of cloud", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{scene("clear-enough", 10, buildArea)}
+
+		// when
+		warnings := domain.BuildWarnings(domain.BuildStyleHybrid, scenes, roads(30))
+
+		// then
+		assert.Empty(t, warnings)
+	})
+
+	t.Run("should warn when fewer than twenty roads were found", func(t *testing.T) {
+		// given / when
+		warnings := domain.BuildWarnings(domain.BuildStyleHybrid, nil, roads(3))
+
+		// then
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "3 roads")
+	})
+
+	t.Run("should not count water or places as roads", func(t *testing.T) {
+		// given
+		features := append(roads(19),
+			domain.VectorFeature{Kind: domain.FeatureKindWater, Class: "river"},
+			domain.VectorFeature{Kind: domain.FeatureKindPlace, Class: "town", Name: "Itaquara"})
+
+		// when
+		warnings := domain.BuildWarnings(domain.BuildStyleMap, nil, features)
+
+		// then
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "19 roads")
+	})
+
+	t.Run("should never warn about roads for the satellite style, which draws none", func(t *testing.T) {
+		// given / when
+		warnings := domain.BuildWarnings(domain.BuildStyleSatellite, nil, nil)
+
+		// then
+		assert.Empty(t, warnings)
+	})
+}
+
+func Test_NewGeoDataSourceWithOrigin(t *testing.T) {
+	t.Run("should record the origin on the source", func(t *testing.T) {
+		// given
+		inspected := domain.InspectedGeoData{
+			Format:      domain.DataFormatMBTiles,
+			Type:        domain.DataTypeBaseMap,
+			BoundingBox: buildArea,
+		}
+
+		// when
+		source := domain.NewGeoDataSourceWithOrigin("itaquara", "/data/itaquara.mbtiles", inspected, "built by geodata build: Sentinel-2 S2A 2026-11-30 + OpenStreetMap (hybrid)")
+
+		// then
+		assert.Equal(t, "itaquara", source.Name)
+		assert.Equal(t, "/data/itaquara.mbtiles", source.Path)
+		assert.Equal(t, domain.DataTypeBaseMap, source.Type)
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A 2026-11-30 + OpenStreetMap (hybrid)", source.Origin)
+		assert.False(t, source.RegisteredAt.IsZero())
+	})
+
+	t.Run("should leave the origin empty for a source registered by hand", func(t *testing.T) {
+		// given / when
+		source := domain.NewGeoDataSource("itaquara", "/data/itaquara.mbtiles", domain.InspectedGeoData{})
+
+		// then
+		assert.Empty(t, source.Origin)
+	})
+}

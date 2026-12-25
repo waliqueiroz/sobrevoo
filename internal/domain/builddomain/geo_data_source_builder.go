@@ -58,6 +58,11 @@ func (b *GeoDataSourceBuilder) WithRegisteredAt(registeredAt time.Time) *GeoData
 	return b
 }
 
+func (b *GeoDataSourceBuilder) WithOrigin(origin string) *GeoDataSourceBuilder {
+	b.source.Origin = origin
+	return b
+}
+
 func (b *GeoDataSourceBuilder) Build() domain.GeoDataSource {
 	return b.source
 }

@@ -10,6 +10,7 @@
 package mockapplication
 
 import (
+	context "context"
 	io "io"
 	reflect "reflect"
 
@@ -39,6 +40,21 @@ func NewMockGeoDataService(ctrl *gomock.Controller) *MockGeoDataService {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockGeoDataService) EXPECT() *MockGeoDataServiceMockRecorder {
 	return m.recorder
+}
+
+// Build mocks base method.
+func (m *MockGeoDataService) Build(ctx context.Context, reader io.Reader, request domain.GeoDataBuildRequest, progress func(domain.GeoDataBuildProgress)) (domain.GeoDataBuildSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Build", ctx, reader, request, progress)
+	ret0, _ := ret[0].(domain.GeoDataBuildSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Build indicates an expected call of Build.
+func (mr *MockGeoDataServiceMockRecorder) Build(ctx, reader, request, progress any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Build", reflect.TypeOf((*MockGeoDataService)(nil).Build), ctx, reader, request, progress)
 }
 
 // CheckCoverage mocks base method.

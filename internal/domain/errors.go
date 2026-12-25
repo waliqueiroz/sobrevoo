@@ -253,6 +253,42 @@ var (
 	// compared internally, when deciding whether to reuse a slice kept by
 	// "fly --keep" (never returned to a user directly).
 	ErrSliceUsesDifferentSource = errors.New("geo data slice uses a different source than requested")
+
+	// ErrInvalidBuildRequest reports a "geodata build" request that cannot be
+	// built as asked: an unknown style, target or label mode, a name that
+	// cannot be a file name, a margin or cloud limit out of range, or an area
+	// the build does not support (crossing the antimeridian, reaching a pole).
+	ErrInvalidBuildRequest = errors.New("invalid geo data build request")
+
+	// ErrRasterToolUnavailable reports the external raster tool a build needs
+	// (GDAL) not being there, or too old to do the work. Only "geodata build"
+	// needs it; every other command works without it.
+	ErrRasterToolUnavailable = errors.New("raster tool not available")
+
+	// ErrGeoDataDownloadFailed reports open data a build tried to download —
+	// a scene catalog answer, map features — that could not be fetched or
+	// read.
+	ErrGeoDataDownloadFailed = errors.New("geo data download failed")
+
+	// ErrNoSceneFound reports no satellite scene, within the cloud limit,
+	// covering the area a build was asked for — not even two complementary
+	// ones together.
+	ErrNoSceneFound = errors.New("no satellite scene covers this area")
+
+	// ErrGeoDataAlreadyCovered reports a build refused because an available
+	// registered source of a requested type already covers the whole area,
+	// and replacing it was not forced.
+	ErrGeoDataAlreadyCovered = errors.New("geo data already covers this area")
+
+	// ErrGeoDataBuildInterrupted reports a build the user interrupted;
+	// whatever finished and was registered before the interruption stays
+	// registered.
+	ErrGeoDataBuildInterrupted = errors.New("geo data build was interrupted")
+
+	// ErrGeoDataBuildFailed reports a build step that failed while making a
+	// file: the external raster tool failing, or the base map not being
+	// composed.
+	ErrGeoDataBuildFailed = errors.New("geo data build failed")
 )
 
 // AreaNotCoveredError is the error for an area that the registered geo data

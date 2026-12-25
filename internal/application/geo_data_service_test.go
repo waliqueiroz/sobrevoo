@@ -1,11 +1,13 @@
 package application_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +27,7 @@ func Test_geoDataService_Register(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().FindByName("europa-central-mapa").Return(domain.GeoDataSource{Name: "europa-central-mapa"}, true, nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Register("europa-central-mapa", "/data/mapa.mbtiles")
@@ -42,7 +44,7 @@ func Test_geoDataService_Register(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().FindByName(gomock.Any()).Return(domain.GeoDataSource{}, false, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Register("x", "/data/mapa.mbtiles")
@@ -62,7 +64,7 @@ func Test_geoDataService_Register(t *testing.T) {
 		inspector := mockdomain.NewMockGeoDataInspector(mockCtrl)
 		inspector.EXPECT().Inspect("/data/mapa.mbtiles").Return(domain.InspectedGeoData{}, wantErr)
 
-		service := application.NewGeoDataService(repository, inspector, nil, nil, nil)
+		service := application.NewGeoDataService(repository, inspector, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Register("europa-central-mapa", "/data/mapa.mbtiles")
@@ -94,7 +96,7 @@ func Test_geoDataService_Register(t *testing.T) {
 			return nil
 		})
 
-		service := application.NewGeoDataService(repository, inspector, nil, nil, nil)
+		service := application.NewGeoDataService(repository, inspector, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		source, err := service.Register("europa-central-mapa", "/data/mapa.mbtiles")
@@ -121,7 +123,7 @@ func Test_geoDataService_Register(t *testing.T) {
 		inspector := mockdomain.NewMockGeoDataInspector(mockCtrl)
 		inspector.EXPECT().Inspect(gomock.Any()).Return(domain.InspectedGeoData{}, nil)
 
-		service := application.NewGeoDataService(repository, inspector, nil, nil, nil)
+		service := application.NewGeoDataService(repository, inspector, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Register("europa-central-mapa", "/data/mapa.mbtiles")
@@ -140,7 +142,7 @@ func Test_geoDataService_List(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().List().Return(nil, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.List()
@@ -155,7 +157,7 @@ func Test_geoDataService_List(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().List().Return(nil, nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		summaries, err := service.List()
@@ -178,7 +180,7 @@ func Test_geoDataService_List(t *testing.T) {
 		fileChecker.EXPECT().Exists("/data/mapa.mbtiles").Return(true)
 		fileChecker.EXPECT().Exists("/data/relevo.tif").Return(false)
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, nil, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		summaries, err := service.List()
@@ -200,7 +202,7 @@ func Test_geoDataService_Remove(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().FindByName("nao-existe").Return(domain.GeoDataSource{}, false, nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		err := service.Remove("nao-existe")
@@ -217,7 +219,7 @@ func Test_geoDataService_Remove(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().FindByName(gomock.Any()).Return(domain.GeoDataSource{}, false, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		err := service.Remove("x")
@@ -233,7 +235,7 @@ func Test_geoDataService_Remove(t *testing.T) {
 		repository.EXPECT().FindByName("europa-mapa").Return(domain.GeoDataSource{Name: "europa-mapa"}, true, nil)
 		repository.EXPECT().Delete("europa-mapa").Return(nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		err := service.Remove("europa-mapa")
@@ -251,7 +253,7 @@ func Test_geoDataService_Remove(t *testing.T) {
 		repository.EXPECT().FindByName("europa-mapa").Return(domain.GeoDataSource{Name: "europa-mapa"}, true, nil)
 		repository.EXPECT().Delete("europa-mapa").Return(wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		err := service.Remove("europa-mapa")
@@ -273,7 +275,7 @@ func Test_geoDataService_Clear(t *testing.T) {
 		}, nil)
 		repository.EXPECT().Clear().Times(0)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		removed, err := service.Clear(false)
@@ -294,7 +296,7 @@ func Test_geoDataService_Clear(t *testing.T) {
 		}, nil)
 		repository.EXPECT().Clear().Return(nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		removed, err := service.Clear(true)
@@ -311,7 +313,7 @@ func Test_geoDataService_Clear(t *testing.T) {
 		repository.EXPECT().List().Return(nil, nil)
 		repository.EXPECT().Clear().Return(nil)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		removed, err := service.Clear(true)
@@ -329,7 +331,7 @@ func Test_geoDataService_Clear(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().List().Return(nil, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Clear(true)
@@ -347,7 +349,7 @@ func Test_geoDataService_Clear(t *testing.T) {
 		repository.EXPECT().List().Return([]domain.GeoDataSource{builddomain.NewGeoDataSourceBuilder().Build()}, nil)
 		repository.EXPECT().Clear().Return(wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, nil, nil)
+		service := application.NewGeoDataService(repository, nil, nil, nil, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.Clear(true)
@@ -368,7 +370,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		trackService := mockapplication.NewMockTrackService(mockCtrl)
 		trackService.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{}, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, nil, trackService, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.CheckCoverage(strings.NewReader(""), domain.SourceSelection{})
@@ -389,7 +391,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		trackService := mockapplication.NewMockTrackService(mockCtrl)
 		trackService.EXPECT().Clean(gomock.Any()).Times(0)
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 		name := "nao-existe"
 
 		// when
@@ -411,7 +413,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		trackService := mockapplication.NewMockTrackService(mockCtrl)
 		trackService.EXPECT().Clean(gomock.Any()).Times(0)
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 		name := "mapa-a"
 
 		// when
@@ -435,7 +437,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		trackService := mockapplication.NewMockTrackService(mockCtrl)
 		trackService.EXPECT().Clean(gomock.Any()).Return(cleanedCoverageTrack(), nil)
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 		name := "mapa-b"
 
 		// when
@@ -457,7 +459,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		repository := mockdomain.NewMockGeoDataRepository(mockCtrl)
 		repository.EXPECT().List().Return(nil, wantErr)
 
-		service := application.NewGeoDataService(repository, nil, nil, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, nil, trackService, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		_, err := service.CheckCoverage(strings.NewReader(""), domain.SourceSelection{})
@@ -484,7 +486,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		fileChecker := mockdomain.NewMockFileChecker(mockCtrl)
 		fileChecker.EXPECT().Exists(gomock.Any()).Return(true).AnyTimes()
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		report, err := service.CheckCoverage(strings.NewReader(""), domain.SourceSelection{})
@@ -508,7 +510,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		fileChecker.EXPECT().Exists("/data/mapa.mbtiles").Return(false)
 		fileChecker.EXPECT().Exists("/data/relevo.tif").Return(true)
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 
 		// when
 		report, err := service.CheckCoverage(strings.NewReader(""), domain.SourceSelection{})
@@ -539,7 +541,7 @@ func Test_geoDataService_CheckCoverage(t *testing.T) {
 		fileChecker := mockdomain.NewMockFileChecker(mockCtrl)
 		fileChecker.EXPECT().Exists(gomock.Any()).Return(true).AnyTimes()
 
-		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil)
+		service := application.NewGeoDataService(repository, nil, fileChecker, trackService, nil, nil, nil, nil, nil, nil, "")
 		name := "partial"
 
 		// when
@@ -590,7 +592,7 @@ func Test_geoDataService_ElevationAt(t *testing.T) {
 			fileChecker: mockdomain.NewMockFileChecker(mockCtrl),
 			reader:      mockdomain.NewMockElevationReader(mockCtrl),
 		}
-		m.service = application.NewGeoDataService(m.repository, nil, m.fileChecker, nil, m.reader)
+		m.service = application.NewGeoDataService(m.repository, nil, m.fileChecker, nil, m.reader, nil, nil, nil, nil, nil, "")
 		return m
 	}
 	relief := func(name string, area domain.BoundingBox) domain.GeoDataSource {
@@ -811,5 +813,595 @@ func Test_geoDataService_ElevationAt(t *testing.T) {
 		// then
 		require.ErrorIs(t, err, domain.ErrElevationUnitUnsupported)
 		assert.ErrorContains(t, err, `"dem"`)
+	})
+}
+
+// buildMocks is every port Build touches, with the data directory and the
+// temporary workspace the scenarios share.
+type buildMocks struct {
+	repository  *mockdomain.MockGeoDataRepository
+	inspector   *mockdomain.MockGeoDataInspector
+	fileChecker *mockdomain.MockFileChecker
+	track       *mockapplication.MockTrackService
+	catalog     *mockdomain.MockSceneCatalog
+	vector      *mockdomain.MockVectorSource
+	raster      *mockdomain.MockRasterProcessor
+	composer    *mockdomain.MockBaseMapComposer
+	workspace   *mockdomain.MockWorkspace
+	service     application.GeoDataService
+
+	saved   []domain.GeoDataSource
+	removed bool
+}
+
+const (
+	buildDataDirectory = "/data/geo"
+	buildTemporary     = "/tmp/build-workspace"
+	buildElevationPath = buildDataDirectory + "/itaquara-elevation.tif"
+	buildBaseMapPath   = buildDataDirectory + "/itaquara.mbtiles"
+	buildBaseImagePath = buildTemporary + "/base.png"
+)
+
+func newBuildMocks(t *testing.T) *buildMocks {
+	mockCtrl := gomock.NewController(t)
+	m := &buildMocks{
+		repository:  mockdomain.NewMockGeoDataRepository(mockCtrl),
+		inspector:   mockdomain.NewMockGeoDataInspector(mockCtrl),
+		fileChecker: mockdomain.NewMockFileChecker(mockCtrl),
+		track:       mockapplication.NewMockTrackService(mockCtrl),
+		catalog:     mockdomain.NewMockSceneCatalog(mockCtrl),
+		vector:      mockdomain.NewMockVectorSource(mockCtrl),
+		raster:      mockdomain.NewMockRasterProcessor(mockCtrl),
+		composer:    mockdomain.NewMockBaseMapComposer(mockCtrl),
+		workspace:   mockdomain.NewMockWorkspace(mockCtrl),
+	}
+	m.service = application.NewGeoDataService(m.repository, m.inspector, m.fileChecker, m.track, nil,
+		m.catalog, m.vector, m.raster, m.composer, m.workspace, buildDataDirectory)
+	return m
+}
+
+// buildArea is the cleaned track of the scenarios — (45,15) to (46,16) —
+// grown by the 6 km margin every scenario asks for.
+func buildExpandedArea(t *testing.T) domain.BoundingBox {
+	t.Helper()
+	area, err := domain.BoundingBox{MinLatitude: 45, MaxLatitude: 46, MinLongitude: 15, MaxLongitude: 16}.Expanded(6000)
+	require.NoError(t, err)
+	return area
+}
+
+func (m *buildMocks) expectProbe() {
+	m.raster.EXPECT().Probe(gomock.Any()).Return(domain.RasterToolInfo{Name: "GDAL", Version: "3.11.3"}, nil)
+}
+
+func (m *buildMocks) expectClean() {
+	points := []domain.TrackPoint{
+		builddomain.NewTrackPointBuilder().WithLatitude(45).WithLongitude(15).Build(),
+		builddomain.NewTrackPointBuilder().WithLatitude(46).WithLongitude(16).Build(),
+	}
+	m.track.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{Route: domain.Route{Points: points}}, nil)
+}
+
+func (m *buildMocks) expectEmptyRegistry() {
+	m.repository.EXPECT().List().Return(nil, nil)
+}
+
+func (m *buildMocks) expectDataDirectory() {
+	m.workspace.EXPECT().EnsureDirectory(buildDataDirectory).Return(nil)
+}
+
+func (m *buildMocks) expectTemporary() {
+	m.workspace.EXPECT().NewTemporary().Return(buildTemporary, func() error {
+		m.removed = true
+		return nil
+	}, nil)
+}
+
+// expectElevationBuilt is the elevation half of a build: cropped to the data
+// directory and registered under itaquara-elevation.
+func (m *buildMocks) expectElevationBuilt(t *testing.T) {
+	area := buildExpandedArea(t)
+	m.raster.EXPECT().CropElevation(gomock.Any(), area, buildElevationPath).Return(nil)
+	m.repository.EXPECT().FindByName("itaquara-elevation").Return(domain.GeoDataSource{}, false, nil)
+	m.inspector.EXPECT().Inspect(buildElevationPath).Return(domain.InspectedGeoData{
+		Format: domain.DataFormatGeoTIFF, Type: domain.DataTypeElevation, BoundingBox: area,
+	}, nil)
+}
+
+func (m *buildMocks) expectBaseMapRegistered(t *testing.T) {
+	area := buildExpandedArea(t)
+	m.repository.EXPECT().FindByName("itaquara").Return(domain.GeoDataSource{}, false, nil)
+	m.inspector.EXPECT().Inspect(buildBaseMapPath).Return(domain.InspectedGeoData{
+		Format: domain.DataFormatMBTiles, Type: domain.DataTypeBaseMap, BoundingBox: area,
+	}, nil)
+}
+
+func (m *buildMocks) expectSaves(count int) {
+	m.repository.EXPECT().Save(gomock.Any()).DoAndReturn(func(source domain.GeoDataSource) error {
+		m.saved = append(m.saved, source)
+		return nil
+	}).Times(count)
+}
+
+func buildRequest(t *testing.T, style domain.BuildStyle, target domain.BuildTarget, force bool) domain.GeoDataBuildRequest {
+	t.Helper()
+	request, err := domain.NewGeoDataBuildRequest("itaquara", style, target, domain.LabelModePlaces, 6000, 20, force)
+	require.NoError(t, err)
+	return request
+}
+
+func coveringScene(cloud float64) domain.SatelliteScene {
+	return domain.SatelliteScene{
+		ID:                "S2A_MSIL2A_20261130",
+		Date:              time.Date(2026, time.November, 30, 0, 0, 0, 0, time.UTC),
+		CloudCoverPercent: cloud,
+		ImageURL:          "https://example.invalid/S2A_MSIL2A_20261130.tif",
+		Footprint:         domain.BoundingBox{MinLatitude: 40, MaxLatitude: 50, MinLongitude: 10, MaxLongitude: 20},
+	}
+}
+
+func buildRoads(count int) []domain.VectorFeature {
+	features := make([]domain.VectorFeature, count)
+	for i := range features {
+		features[i] = domain.VectorFeature{Kind: domain.FeatureKindRoad, Class: "residential"}
+	}
+	return features
+}
+
+func Test_geoDataService_Build(t *testing.T) {
+	t.Run("should build and register the elevation first and then the hybrid base map", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		scene := coveringScene(3)
+		features := buildRoads(25)
+
+		probe := m.raster.EXPECT().Probe(gomock.Any()).Return(domain.RasterToolInfo{Name: "GDAL", Version: "3.11.3"}, nil)
+		points := []domain.TrackPoint{
+			builddomain.NewTrackPointBuilder().WithLatitude(45).WithLongitude(15).Build(),
+			builddomain.NewTrackPointBuilder().WithLatitude(46).WithLongitude(16).Build(),
+		}
+		clean := m.track.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{Route: domain.Route{Points: points}}, nil)
+		list := m.repository.EXPECT().List().Return(nil, nil)
+		ensure := m.workspace.EXPECT().EnsureDirectory(buildDataDirectory).Return(nil)
+		crop := m.raster.EXPECT().CropElevation(gomock.Any(), area, buildElevationPath).Return(nil)
+		findElevation := m.repository.EXPECT().FindByName("itaquara-elevation").Return(domain.GeoDataSource{}, false, nil)
+		inspectElevation := m.inspector.EXPECT().Inspect(buildElevationPath).Return(domain.InspectedGeoData{
+			Format: domain.DataFormatGeoTIFF, Type: domain.DataTypeElevation, BoundingBox: area,
+		}, nil)
+		findScenes := m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{scene}, nil)
+		download := m.vector.EXPECT().Features(gomock.Any(), area).Return(features, nil)
+		temporary := m.workspace.EXPECT().NewTemporary().Return(buildTemporary, func() error {
+			m.removed = true
+			return nil
+		}, nil)
+		warp := m.raster.EXPECT().WarpImagery(gomock.Any(), []domain.SatelliteScene{scene}, area, buildBaseImagePath).Return(nil)
+		var composed domain.ComposeRequest
+		compose := m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request domain.ComposeRequest) error {
+				composed = request
+				return nil
+			})
+		findBaseMap := m.repository.EXPECT().FindByName("itaquara").Return(domain.GeoDataSource{}, false, nil)
+		inspectBaseMap := m.inspector.EXPECT().Inspect(buildBaseMapPath).Return(domain.InspectedGeoData{
+			Format: domain.DataFormatMBTiles, Type: domain.DataTypeBaseMap, BoundingBox: area,
+		}, nil)
+		m.expectSaves(2)
+		gomock.InOrder(probe, clean, list, ensure, crop, findElevation, inspectElevation,
+			findScenes, download, temporary, warp, compose, findBaseMap, inspectBaseMap)
+
+		var stages []domain.BuildStage
+		var details []string
+		progress := func(p domain.GeoDataBuildProgress) {
+			stages = append(stages, p.Stage)
+			details = append(details, p.Detail)
+		}
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), progress)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, area, summary.Area)
+		assert.Equal(t, domain.BuildStyleHybrid, summary.Style)
+		assert.Equal(t, []domain.SatelliteScene{scene}, summary.Scenes)
+		assert.True(t, summary.HasElevation)
+		assert.Equal(t, "itaquara-elevation", summary.Elevation.Name)
+		assert.Equal(t, buildElevationPath, summary.Elevation.Path)
+		assert.True(t, summary.HasBaseMap)
+		assert.Equal(t, "itaquara", summary.BaseMap.Name)
+		assert.Equal(t, buildBaseMapPath, summary.BaseMap.Path)
+		assert.Empty(t, summary.Warnings)
+		assert.True(t, m.removed)
+
+		require.Len(t, m.saved, 2)
+		assert.Equal(t, "built by geodata build: Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus", m.saved[0].Origin)
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A_MSIL2A_20261130 2026-11-30 + OpenStreetMap (hybrid)", m.saved[1].Origin)
+
+		assert.Equal(t, domain.ComposeRequest{
+			BaseImagePath: buildBaseImagePath,
+			Area:          area,
+			Style:         domain.BuildStyleHybrid,
+			Labels:        domain.LabelModePlaces,
+			Features:      features,
+			Destination:   buildBaseMapPath,
+			Name:          "itaquara",
+			Attribution:   "Contains modified Copernicus Sentinel data 2026; © OpenStreetMap contributors",
+		}, composed)
+
+		assert.Equal(t, []domain.BuildStage{
+			domain.BuildStageChecking,
+			domain.BuildStageChecking,
+			domain.BuildStageCroppingElevation,
+			domain.BuildStageRegistering,
+			domain.BuildStageSearchingForScene,
+			domain.BuildStageDownloadingMapFeatures,
+			domain.BuildStageWarpingSatelliteImagery,
+			domain.BuildStageComposingBaseMap,
+			domain.BuildStageRegistering,
+		}, stages)
+		assert.Equal(t, "GDAL 3.11.3", details[1])
+	})
+
+	t.Run("should refuse before reading the track or downloading anything when the raster tool is unavailable", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.raster.EXPECT().Probe(gomock.Any()).Return(domain.RasterToolInfo{},
+			fmt.Errorf("%w: gdalwarp not found; install GDAL", domain.ErrRasterToolUnavailable))
+		m.track.EXPECT().Clean(gomock.Any()).Times(0)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.raster.EXPECT().CropElevation(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrRasterToolUnavailable)
+	})
+
+	t.Run("should propagate the track cleaning error", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.track.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{}, domain.ErrEmptyFile)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrEmptyFile)
+	})
+
+	t.Run("should refuse a track crossing the antimeridian before checking the registry", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		points := []domain.TrackPoint{
+			builddomain.NewTrackPointBuilder().WithLatitude(-17).WithLongitude(179.9).Build(),
+			builddomain.NewTrackPointBuilder().WithLatitude(-17).WithLongitude(-179.9).Build(),
+		}
+		m.track.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{Route: domain.Route{Points: points}}, nil)
+		m.repository.EXPECT().List().Times(0)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+	})
+
+	t.Run("should refuse a name already used, without downloading anything", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.expectClean()
+		existing := builddomain.NewGeoDataSourceBuilder().WithName("itaquara").Build()
+		m.repository.EXPECT().List().Return([]domain.GeoDataSource{existing}, nil)
+		m.fileChecker.EXPECT().Exists(gomock.Any()).Return(true).AnyTimes()
+		m.raster.EXPECT().CropElevation(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrDataSourceNameAlreadyUsed)
+	})
+
+	t.Run("should refuse when an available source already covers the area, without downloading anything", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.expectClean()
+		covering := builddomain.NewGeoDataSourceBuilder().WithName("europa").WithType(domain.DataTypeBaseMap).
+			WithBoundingBox(domain.BoundingBox{MinLatitude: 40, MaxLatitude: 50, MinLongitude: 10, MaxLongitude: 20}).Build()
+		m.repository.EXPECT().List().Return([]domain.GeoDataSource{covering}, nil)
+		m.fileChecker.EXPECT().Exists(gomock.Any()).Return(true).AnyTimes()
+		m.raster.EXPECT().CropElevation(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
+		assert.ErrorContains(t, err, "europa")
+	})
+
+	t.Run("should replace the entries of the same names when forced", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		covering := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 50, MinLongitude: 10, MaxLongitude: 20}
+		m.repository.EXPECT().List().Return([]domain.GeoDataSource{
+			builddomain.NewGeoDataSourceBuilder().WithName("itaquara").WithType(domain.DataTypeBaseMap).WithBoundingBox(covering).Build(),
+			builddomain.NewGeoDataSourceBuilder().WithName("itaquara-elevation").WithType(domain.DataTypeElevation).WithBoundingBox(covering).Build(),
+		}, nil)
+		m.fileChecker.EXPECT().Exists(gomock.Any()).Return(true).AnyTimes()
+		m.expectDataDirectory()
+		m.raster.EXPECT().CropElevation(gomock.Any(), area, buildElevationPath).Return(nil)
+		m.inspector.EXPECT().Inspect(buildElevationPath).Return(domain.InspectedGeoData{
+			Format: domain.DataFormatGeoTIFF, Type: domain.DataTypeElevation, BoundingBox: area,
+		}, nil)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{coveringScene(3)}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), area).Return(buildRoads(25), nil)
+		m.expectTemporary()
+		m.raster.EXPECT().WarpImagery(gomock.Any(), gomock.Any(), area, buildBaseImagePath).Return(nil)
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).Return(nil)
+		m.inspector.EXPECT().Inspect(buildBaseMapPath).Return(domain.InspectedGeoData{
+			Format: domain.DataFormatMBTiles, Type: domain.DataTypeBaseMap, BoundingBox: area,
+		}, nil)
+		m.repository.EXPECT().FindByName(gomock.Any()).Times(0)
+		m.expectSaves(2)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, true), nil)
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, summary.HasBaseMap)
+		assert.True(t, summary.HasElevation)
+		require.Len(t, m.saved, 2)
+	})
+
+	t.Run("should build only the elevation when that is the target", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.expectSaves(1)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.vector.EXPECT().Features(gomock.Any(), gomock.Any()).Times(0)
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).Times(0)
+		m.workspace.EXPECT().NewTemporary().Times(0)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetElevation, false), nil)
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, summary.HasElevation)
+		assert.False(t, summary.HasBaseMap)
+		assert.Empty(t, summary.Scenes)
+		assert.Empty(t, summary.Warnings)
+	})
+
+	t.Run("should shade a temporary elevation for the map style when only the base map is built", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.vector.EXPECT().Features(gomock.Any(), area).Return(buildRoads(25), nil)
+		m.expectTemporary()
+		temporaryElevation := buildTemporary + "/elevation.tif"
+		m.raster.EXPECT().CropElevation(gomock.Any(), area, temporaryElevation).Return(nil)
+		m.raster.EXPECT().Hillshade(gomock.Any(), temporaryElevation, area, buildBaseImagePath).Return(nil)
+		var composed domain.ComposeRequest
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request domain.ComposeRequest) error {
+				composed = request
+				return nil
+			})
+		m.expectBaseMapRegistered(t)
+		m.expectSaves(1)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.raster.EXPECT().WarpImagery(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleMap, domain.BuildTargetBaseMap, false), nil)
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, summary.HasBaseMap)
+		assert.False(t, summary.HasElevation)
+		assert.Empty(t, summary.Scenes)
+		assert.Equal(t, domain.BuildStyleMap, composed.Style)
+		assert.Equal(t, "© OpenStreetMap contributors; Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus", composed.Attribution)
+		require.Len(t, m.saved, 1)
+		assert.Equal(t, "built by geodata build: OpenStreetMap + Copernicus DEM GLO-30 hillshade (map)", m.saved[0].Origin)
+	})
+
+	t.Run("should not download map features for the satellite style", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{coveringScene(3)}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), gomock.Any()).Times(0)
+		m.expectTemporary()
+		m.raster.EXPECT().WarpImagery(gomock.Any(), gomock.Any(), area, buildBaseImagePath).Return(nil)
+		var composed domain.ComposeRequest
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request domain.ComposeRequest) error {
+				composed = request
+				return nil
+			})
+		m.expectBaseMapRegistered(t)
+		m.expectSaves(2)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleSatellite, domain.BuildTargetBoth, false), nil)
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, summary.HasBaseMap)
+		assert.Nil(t, composed.Features)
+		assert.Equal(t, "Contains modified Copernicus Sentinel data 2026", composed.Attribution)
+	})
+
+	t.Run("should keep the elevation registered and say so when no scene covers the area", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.expectSaves(1)
+		elsewhere := coveringScene(1)
+		elsewhere.Footprint = domain.BoundingBox{MinLatitude: 0, MaxLatitude: 1, MinLongitude: 0, MaxLongitude: 1}
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{elsewhere}, nil)
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrNoSceneFound)
+		assert.ErrorContains(t, err, "stays registered")
+		assert.True(t, summary.HasElevation)
+		assert.False(t, summary.HasBaseMap)
+	})
+
+	t.Run("should keep the elevation registered and say so when the map features cannot be downloaded", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.expectSaves(1)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{coveringScene(3)}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), area).Return(nil,
+			fmt.Errorf("%w: the feature source answered 504", domain.ErrGeoDataDownloadFailed))
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.ErrorContains(t, err, "stays registered")
+		assert.True(t, summary.HasElevation)
+	})
+
+	t.Run("should warn about a cloudy scene and sparse map features", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{coveringScene(15)}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), area).Return(buildRoads(3), nil)
+		m.expectTemporary()
+		m.raster.EXPECT().WarpImagery(gomock.Any(), gomock.Any(), area, buildBaseImagePath).Return(nil)
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).Return(nil)
+		m.expectBaseMapRegistered(t)
+		m.expectSaves(2)
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, summary.Warnings, 2)
+		assert.Contains(t, summary.Warnings[0], "15.0% cloud cover")
+		assert.Contains(t, summary.Warnings[1], "only 3 roads")
+	})
+
+	t.Run("should report an interruption the adapter already named, without a registered elevation to mention", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.raster.EXPECT().CropElevation(gomock.Any(), area, buildElevationPath).
+			Return(fmt.Errorf("%w: gdalwarp stopped", domain.ErrGeoDataBuildInterrupted))
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataBuildInterrupted)
+		assert.NotContains(t, err.Error(), "stays registered")
+		assert.False(t, summary.HasElevation)
+	})
+
+	t.Run("should report a cancelled context as an interruption, keeping the registered elevation", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.expectSaves(1)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// when
+		summary, err := m.service.Build(ctx, strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataBuildInterrupted)
+		assert.ErrorContains(t, err, "stays registered")
+		assert.True(t, summary.HasElevation)
+	})
+
+	t.Run("should keep the elevation registered when composing the base map fails", func(t *testing.T) {
+		// given
+		m := newBuildMocks(t)
+		area := buildExpandedArea(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.expectElevationBuilt(t)
+		m.expectSaves(1)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return([]domain.SatelliteScene{coveringScene(3)}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), area).Return(buildRoads(25), nil)
+		m.expectTemporary()
+		m.raster.EXPECT().WarpImagery(gomock.Any(), gomock.Any(), area, buildBaseImagePath).Return(nil)
+		m.composer.EXPECT().Compose(gomock.Any(), gomock.Any()).
+			Return(fmt.Errorf("%w: the base image cannot be read", domain.ErrGeoDataBuildFailed))
+
+		// when
+		summary, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataBuildFailed)
+		assert.ErrorContains(t, err, "stays registered")
+		assert.True(t, summary.HasElevation)
+		assert.False(t, summary.HasBaseMap)
+		assert.True(t, m.removed)
 	})
 }

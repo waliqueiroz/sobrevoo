@@ -93,6 +93,14 @@ type GeoDataSource struct {
 	// ties deterministically between overlapping sources of the same type
 	// (FR-016) — not business data by itself.
 	RegisteredAt time.Time
+
+	// Origin is where the file came from, when the tool itself made it: a
+	// source built by "geodata build" records what it was built from (the
+	// satellite scene, the map data, the elevation data). A file the user
+	// downloaded and registered by hand has no origin recorded — the tool
+	// does not know it — so the field is empty, and stays out of the
+	// registry file.
+	Origin string `json:",omitempty"`
 }
 
 // NewGeoDataSource builds a GeoDataSource from what a GeoDataInspector
@@ -103,6 +111,13 @@ type GeoDataSource struct {
 // called directly here rather than through a Clock port (research.md item
 // 10.1).
 func NewGeoDataSource(name, path string, inspected InspectedGeoData) GeoDataSource {
+	return NewGeoDataSourceWithOrigin(name, path, inspected, "")
+}
+
+// NewGeoDataSourceWithOrigin is NewGeoDataSource for a file whose provenance
+// is known — one "geodata build" just made — recorded on the source so
+// "geodata list" can say where it came from.
+func NewGeoDataSourceWithOrigin(name, path string, inspected InspectedGeoData, origin string) GeoDataSource {
 	return GeoDataSource{
 		Name:         name,
 		Path:         path,
@@ -110,6 +125,7 @@ func NewGeoDataSource(name, path string, inspected InspectedGeoData) GeoDataSour
 		Format:       inspected.Format,
 		BoundingBox:  inspected.BoundingBox,
 		RegisteredAt: time.Now(),
+		Origin:       origin,
 	}
 }
 
