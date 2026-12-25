@@ -240,12 +240,23 @@ func (p Processor) Hillshade(ctx context.Context, elevationPath string, area dom
 // sits half a pixel off the area that was asked for, and a second build of
 // the same area is not refused as already covered. -nomd drops the copied
 // metadata, the crop comes out AREA_OR_POINT=Area, and its registered
-// extent is exactly area.
+// extent is the extent the file really has.
+//
+// The extent handed to gdalwarp is the area grown to whole cells:
+// gdalwarp rounds the cell count of -te/-tr to the nearest whole number, so
+// an area 471.03 cells wide would come out 471 cells wide and stop short of
+// its eastern edge, and the registry would then not see the area as covered.
+// The western and northern edges stay where they are; the eastern and
+// southern ones move out to the next whole cell (elevationExtent).
 func (p Processor) CropElevation(ctx context.Context, area domain.BoundingBox, destination string) error {
 	if err := checkArea(area); err != nil {
 		return err
 	}
-	urls, err := p.demTileURLs(ctx, area)
+	// The DEM tiles are looked up for the grown extent, so a crop whose
+	// last cell reaches across a whole degree still reads the tile there.
+	west, south, east, north := elevationExtent(area)
+	grown := domain.BoundingBox{MinLatitude: south, MaxLatitude: north, MinLongitude: west, MaxLongitude: east}
+	urls, err := p.demTileURLs(ctx, grown)
 	if err != nil {
 		return err
 	}
@@ -257,7 +268,7 @@ func (p Processor) CropElevation(ctx context.Context, area domain.BoundingBox, d
 		"-overwrite",
 		"-nomd",
 		"-t_srs", "EPSG:4326",
-		"-te", number(area.MinLongitude), number(area.MinLatitude), number(area.MaxLongitude), number(area.MaxLatitude),
+		"-te", number(west), number(south), number(east), number(north),
 		"-tr", number(elevationResolutionDegrees), number(elevationResolutionDegrees),
 		"-r", "bilinear",
 		"-dstnodata", strconv.Itoa(elevationNoData),
@@ -274,6 +285,21 @@ func (p Processor) CropElevation(ctx context.Context, area domain.BoundingBox, d
 	return p.publish(ctx, destination, func(temporary string) error {
 		return p.run(ctx, p.warpBinary, append(arguments, temporary)...)
 	})
+}
+
+// elevationExtent is the extent the elevation of area is cropped to: area
+// with its eastern and southern edges moved out to the next whole cell of
+// elevationResolutionDegrees, so the crop is a whole number of cells that
+// holds all of area, less than one cell more on each of those two sides
+// (a whole cell more only where floating point puts an exact fit a hair
+// over: one extra cell is harmless, a crop a hair short is not).
+func elevationExtent(area domain.BoundingBox) (west, south, east, north float64) {
+	columns := math.Ceil((area.MaxLongitude - area.MinLongitude) / elevationResolutionDegrees)
+	rows := math.Ceil((area.MaxLatitude - area.MinLatitude) / elevationResolutionDegrees)
+	return area.MinLongitude,
+		area.MaxLatitude - rows*elevationResolutionDegrees,
+		area.MinLongitude + columns*elevationResolutionDegrees,
+		area.MaxLatitude
 }
 
 // demTileURLs are the addresses of the one-degree DEM tiles intersecting
