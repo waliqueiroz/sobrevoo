@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Sobrevoo é uma ferramenta de linha de comando pessoal e open source, em Go,
 que vai gerar vídeos de sobrevoo a partir de trajetos GPS (no estilo
-Relive/Strava). Dezoito features estão implementadas até agora:
+Relive/Strava). Dezenove features estão implementadas até agora:
 `specs/001-gps-track-processing/` lê um trajeto GPX, trata ele (descarta
 pontos inválidos, reordena por tempo), reduz/suaviza o traçado, e imprime um
 resumo (comando `inspect`); `specs/002-geo-data-registry/` gerencia o
@@ -148,8 +148,9 @@ explicitamente no momento do build, com precedência sobre as outras duas
 fontes; e `specs/018-geo-data-build/` constrói o mapa base e o relevo da
 área em volta de um trajeto a partir de dados abertos e já os registra
 (comando `geodata build <trajeto.gpx> --name X`): imagem Sentinel-2 L2A
-via STAC Earth Search, ruas/águas/nomes do OpenStreetMap via Overpass
-(renderização própria, nunca tiles prontos) e relevo Copernicus DEM
+via STAC Earth Search, ruas/águas/nomes do OpenStreetMap (renderização
+própria, nunca tiles prontos — desde a etapa 19, de um recorte `.osm.pbf`
+da Geofabrik, não mais do Overpass) e relevo Copernicus DEM
 GLO-30, processados pelo GDAL que o usuário instala — ferramenta externa
 detectada em runtime, como o `ffmpeg` da etapa 6, exigida só de quem usa
 o comando e conferida antes de qualquer download. É a única exceção ao
@@ -162,7 +163,18 @@ vem embutido (emenda MINOR da constituição, 1.3.2→1.4.0, Princípios
 IV/V). Estilos `hybrid` (padrão), `satellite` e `map` (ruas sobre
 hillshade), `--only`, `--labels`, `--margin`, `--max-cloud` e `--force`
 controlam a construção; sem `--force`, nome em uso ou área já coberta
-recusa antes de baixar. Ainda não há áudio.
+recusa antes de baixar; e `specs/019-osm-extract-and-cleanup/` troca a
+fonte das ruas, águas e nomes do OpenStreetMap: em vez de consultar o
+Overpass, o `build` escolhe pelo índice de regiões da Geofabrik a menor
+região cujo contorno cobre a área, baixa o recorte `.osm.pbf` dela uma vez
+para `~/.sobrevoo/cache/geofabrik/` (retomável, conferido pelo MD5
+publicado, reaproveitado por 30 dias) e filtra a área localmente, com o
+progresso do download e da leitura (tamanho, velocidade, tempo restante)
+na saída de erro; e acrescenta `cache list`/`cache clear --confirm` (o
+cache, separado do registro) e `--delete-files` em `geodata remove` e
+`geodata clear`, que apaga também o arquivo, mas só dentro de
+`~/.sobrevoo/data/` e só quando nenhum outro registro aponta para ele.
+Ainda não há áudio.
 
 **A constituição do projeto (`.specify/memory/constitution.md`) é
 vinculante.** Ela é curta — leia antes de fazer mudanças estruturais. As
@@ -186,6 +198,9 @@ go run ./cmd/sobrevoo plan path/to/track.gpx --duration 45 --distance high --asp
 go run ./cmd/sobrevoo geodata slice plan.json --export slice.zip --base-map ruas --elevation srtm-sp
 go run ./cmd/sobrevoo geodata elevation --lat -23.5505 --lon -46.6333
 go run ./cmd/sobrevoo geodata clear --confirm   # remove todas as entradas do registro, nunca os arquivos
+go run ./cmd/sobrevoo geodata remove regiao --delete-files   # remove o registro e o arquivo, se estiver em ~/.sobrevoo/data
+go run ./cmd/sobrevoo cache list                # o que o cache do build guarda (recortes da Geofabrik etc.)
+go run ./cmd/sobrevoo cache clear --confirm     # apaga o cache, nunca o registro nem os arquivos registrados
 go run ./cmd/sobrevoo geodata build path/to/track.gpx --name regiao --style hybrid --margin 6   # baixa dados abertos e registra mapa+relevo; precisa do GDAL instalado
 go run ./cmd/sobrevoo render frame plan.json slice.zip --number 300 --output frame.png --trail-color "#00FF00" --marker-radius 0.03 --overlay-blocks distance,time
 go run ./cmd/sobrevoo render all plan.json slice.zip --output frames/ --resolution 1280x720
@@ -366,10 +381,13 @@ adapter.
   `gdal_translate`/`gdaldem` que o usuário instala, como o `ffmpeg` — a
   ferramenta não os traz nem os baixa; lê os COGs remotos por `/vsicurl/`),
   `earthsearch` (`NewCatalog()`: o catálogo STAC Earth Search da imagem
-  Sentinel-2), `overpass` (`NewSource(cacheDirectory)`: ruas, águas e
-  lugares do OpenStreetMap via Overpass, com cache em disco por área) e
+  Sentinel-2), `geofabrik` (`NewSource(cacheDirectory)`: ruas, águas e
+  lugares do OpenStreetMap filtrados localmente de um recorte `.osm.pbf`
+  da Geofabrik em cache — etapa 19, no lugar do antigo `overpass`), e
   `basemapcomposer` (`New()`: desenha as feições sobre a imagem ou o
-  hillshade e escreve o MBTiles), `config` (limiares internos fixos:
+  hillshade e escreve o MBTiles), e os da limpeza (etapa 19): `cachedir`
+  (`New(directory)`: o cache do `build`, listado por tipo e apagado por
+  inteiro) e `fileremover` (`NewOS()`: apaga um arquivo de dado), `config` (limiares internos fixos:
   mínimo de pontos, velocidade máxima plausível, nível padrão, os
   `CameraTuning` do planejamento de câmera e os parâmetros padrão do plano —
   ainda sem fonte de configuração externa, mas o ponto de extensão já
@@ -968,8 +986,8 @@ o mapa. O mapa base sai em duas fontes: `<name>` (detalhe), só da caixa
 com a margem, com as próprias cenas, canvas e feições — a qualidade de um
 build só dessa área, que é o piso —, e `<name>-surroundings`, da área
 inteira, mais grosso e sem feições; o recorte escolhe por região a fonte
-menor, então o detalhe vale perto do trajeto. Os vetores do Overpass são
-pedidos só para a área da margem. A cobertura das cenas é testada numa
+menor, então o detalhe vale perto do trajeto. Os vetores do OpenStreetMap
+são pedidos só para a área da margem. A cobertura das cenas é testada numa
 grade de ~250 m de passo (bitsets), os pares só entre as 50 menos nubladas,
 e a busca do Earth Search segue as páginas (até 20 de 500). Área acima de 100.000 km² é
 recusada no domínio antes de baixar (`ErrInvalidBuildRequest`, 59). O
@@ -1000,7 +1018,7 @@ dos comandos que desenham.
 A orquestração é `GeoDataService.Build`, sobre quatro portas novas em
 `internal/domain/geo_data_build.go` — `SceneCatalog`, `VectorSource`,
 `RasterProcessor`, `BaseMapComposer` —, implementadas por `earthsearch`,
-`overpass`, `gdal` e `basemapcomposer`; a seleção de cenas
+`geofabrik` (antes `overpass`), `gdal` e `basemapcomposer`; a seleção de cenas
 (`SelectScenes`), a expansão da área (`BoundingBox.Expanded`), as origens e
 as atribuições são regra de domínio, e os adapters só falam com o mundo
 (HTTP, processo externo, desenho e escrita do MBTiles). Os destinos finais
@@ -1009,6 +1027,44 @@ são passados aos adapters, que publicam atomicamente eles mesmos
 intermediários (o PNG do warp/hillshade). Os padrões do comando vêm de
 `config.BuildDefaults` (tipos próprios da config, mapeados no composition
 root), como os demais padrões da CLI.
+
+### O recorte da Geofabrik e a limpeza do cache e dos dados (etapa 19)
+
+`specs/019-osm-extract-and-cleanup/`. O adapter `geofabrik` implementa
+`VectorSource`: baixa (e guarda por 7 dias) o índice `index-v1.json` da
+Geofabrik, escolhe a menor região (área do contorno, buracos descontados;
+empate pelo id) que cobre a área — pontos ao longo das bordas dentro do
+contorno e nenhum vértice do contorno dentro da área —, baixa o recorte
+para `~/.sobrevoo/cache/geofabrik/<id>.osm.pbf` via `.part` (retomado com
+`Range`, conferido com o `.md5` da Geofabrik, recomeçado uma vez do zero
+se um retomado não bater) e lê o PBF numa única passada com
+`github.com/qedus/osmpbf` (Go puro — o `paulmach/osm` exige cgo com zlib):
+guarda só os nós dentro da área crescida de 2 km, desenha vias e águas
+pelos trechos de nós conhecidos (cortadas onde saem e voltam) e costura os
+anéis das relações `natural=water`. Um recorte com mais de 30 dias é
+baixado de novo; se falhar, o antigo serve e o progresso diz isso. A
+escolha da região, o download e a filtragem são do adapter (como a
+consulta e a leitura da resposta eram do `overpass`). `VectorSource.Features`
+ganhou um `progress func(GeoDataBuildProgress)`, e `GeoDataBuildProgress`
+ganhou `Transfer TransferProgress`/`HasTransfer`, com `Fraction`,
+`BytesPerSecond` e `Remaining` no domínio; a CLI reescreve uma linha num
+terminal e, num log, escreve uma a cada décimo. Estágios novos:
+`getting the map features`, `finding the OpenStreetMap region`,
+`downloading the OpenStreetMap extract` e `reading the OpenStreetMap
+extract`.
+
+`cache list` e `cache clear --confirm` são o `CacheService` sobre a porta
+`CacheRepository` (`internal/domain/cache.go`, `CacheEntry`/`CacheKind`/
+`CacheListing`; sem `--confirm`, `ErrCacheClearNotConfirmed`, código 66).
+`geodata remove <nome> --delete-files` e `geodata clear --confirm
+--delete-files` passam por `GeoDataService.Remove(name, deleteFile)` e
+`Clear(confirmed, deleteFiles)`, que devolvem `[]domain.SourceRemoval`; a
+regra de quais arquivos podem ser apagados é
+`GeoDataSource.FileDeletion(dataDirectory, remaining)` (só dentro de
+`~/.sobrevoo/data/`, caminho absoluto, e nenhum outro registro apontando
+para o mesmo arquivo), e a porta `FileRemover` faz o apagamento. O
+registro sai primeiro; se o arquivo não puder ser apagado, o erro diz que
+o registro já saiu. Sem a flag, `remove` e `clear` seguem como antes.
 
 ### Portas, service layer e regra de negócio (Princípios I, II e IX da constituição)
 

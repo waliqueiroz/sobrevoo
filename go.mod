@@ -3,10 +3,12 @@ module github.com/waliqueiroz/sobrevoo
 go 1.26.4
 
 require (
+	github.com/qedus/osmpbf v1.2.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/tkrajina/gpxgo v1.5.1
 	go.uber.org/mock v0.6.0
+	google.golang.org/protobuf v1.26.0
 	modernc.org/sqlite v1.58.0
 )
 

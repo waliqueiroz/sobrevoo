@@ -301,6 +301,10 @@ func Test_ExitCode(t *testing.T) {
 		assert.Equal(t, 65, cli.ExitCode(domain.ErrGeoDataBuildFailed))
 	})
 
+	t.Run("should map ErrCacheClearNotConfirmed to 66", func(t *testing.T) {
+		assert.Equal(t, 66, cli.ExitCode(domain.ErrCacheClearNotConfirmed))
+	})
+
 	t.Run("should map a wrapped sixth-stage error to its code", func(t *testing.T) {
 		// given
 		err := fmt.Errorf("%w: 4 missing (12-15)", domain.ErrFrameSequenceInvalid)

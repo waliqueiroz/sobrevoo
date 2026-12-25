@@ -25,7 +25,9 @@ func NewGeoDataBuildCommand(
 	defaultLabels domain.LabelMode,
 	defaultMarginKilometers float64,
 	defaultMaxCloudPercent float64,
+	options ...RenderOption,
 ) *cobra.Command {
+	settings := newRenderSettings(options)
 	var nameFlag, styleFlag, onlyFlag, labelsFlag string
 	var marginFlag, maxCloudFlag float64
 	var forceFlag bool
@@ -65,7 +67,7 @@ func NewGeoDataBuildCommand(
 				return err
 			}
 
-			return runGeoDataBuild(cmd, geoDataService, args[0], request)
+			return runGeoDataBuild(cmd, geoDataService, args[0], request, settings)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return newUsageError(err) })
@@ -81,7 +83,7 @@ func NewGeoDataBuildCommand(
 	return cmd
 }
 
-func runGeoDataBuild(cmd *cobra.Command, geoDataService application.GeoDataService, path string, request domain.GeoDataBuildRequest) error {
+func runGeoDataBuild(cmd *cobra.Command, geoDataService application.GeoDataService, path string, request domain.GeoDataBuildRequest, settings renderSettings) error {
 	// Build needs an io.Reader (same as TrackService.Inspect), so — same as
 	// geodata_check.go — this adapter is the one that opens the track file;
 	// a plain I/O error here (file missing, unreadable) falls through to
@@ -98,8 +100,9 @@ func runGeoDataBuild(cmd *cobra.Command, geoDataService application.GeoDataServi
 	ctx, stop := interruptContext(commandContext(cmd))
 	defer stop()
 
-	printer := &geoDataBuildProgressPrinter{out: cmd.ErrOrStderr()}
+	printer := &geoDataBuildProgressPrinter{out: cmd.ErrOrStderr(), terminal: settings.isTerminal(cmd.ErrOrStderr())}
 	summary, err := geoDataService.Build(ctx, file, request, printer.report)
+	printer.finish()
 	if err != nil {
 		return err
 	}
@@ -110,12 +113,27 @@ func runGeoDataBuild(cmd *cobra.Command, geoDataService application.GeoDataServi
 
 // geoDataBuildProgressPrinter announces each stage of a build on its own
 // line, as the stage starts: a build goes through a handful of stages that
-// can each take minutes (a download, an external tool), so unlike drawing
-// frames there is no line to rewrite — only the stage in progress, and the
-// detail the service gives it, when it gives one.
+// can each take minutes (a download, an external tool), with the detail
+// the service gives each one, when it gives one. A stage that moves a known
+// amount of bytes — the download of an OpenStreetMap extract, the reading
+// of it — also says how far it got, how fast and how long is left: on a
+// terminal, one line rewritten as it goes; elsewhere (a log), a new line
+// every tenth of the way, so it does not fill the file.
 type geoDataBuildProgressPrinter struct {
-	out  io.Writer
-	last string
+	out      io.Writer
+	terminal bool
+	last     string
+
+	// open is true while a terminal line of a transfer is being rewritten,
+	// width its length, so a shorter line rewritten over it blanks the
+	// rest.
+	open  bool
+	width int
+
+	// transfer is the stage and detail of the transfer being reported, and
+	// tenth how far it was last logged, for the lines written elsewhere.
+	transfer string
+	tenth    int
 }
 
 func (p *geoDataBuildProgressPrinter) report(progress domain.GeoDataBuildProgress) {
@@ -123,11 +141,71 @@ func (p *geoDataBuildProgressPrinter) report(progress domain.GeoDataBuildProgres
 	if progress.Detail != "" {
 		line += ": " + progress.Detail
 	}
+	if progress.HasTransfer {
+		p.reportTransfer(line, progress.Transfer)
+		return
+	}
+	p.finish()
+	p.transfer = ""
 	if line == p.last {
 		return
 	}
 	p.last = line
 	fmt.Fprintln(p.out, line)
+}
+
+func (p *geoDataBuildProgressPrinter) reportTransfer(line string, transfer domain.TransferProgress) {
+	text := line + ": " + formatTransfer(transfer)
+	if line != p.transfer {
+		p.finish()
+		p.transfer = line
+		p.tenth = -1
+	}
+	p.last = line
+
+	if p.terminal {
+		padding := ""
+		if len(text) < p.width {
+			padding = strings.Repeat(" ", p.width-len(text))
+		}
+		fmt.Fprintf(p.out, "\r%s%s", text, padding)
+		p.open = true
+		p.width = len(text)
+		return
+	}
+	tenth := 0
+	if fraction, ok := transfer.Fraction(); ok {
+		tenth = int(fraction * 10)
+	}
+	if tenth > p.tenth {
+		p.tenth = tenth
+		fmt.Fprintln(p.out, text)
+	}
+}
+
+// finish ends the line a terminal was rewriting.
+func (p *geoDataBuildProgressPrinter) finish() {
+	if p.open {
+		fmt.Fprintln(p.out)
+		p.open = false
+		p.width = 0
+	}
+}
+
+// formatTransfer says how far a transfer got: what is done of the total,
+// in percent, the average speed and how long the rest should take — or,
+// with the total unknown, just what is done and the speed.
+func formatTransfer(transfer domain.TransferProgress) string {
+	speed := formatBytes(int64(transfer.BytesPerSecond())) + "/s"
+	fraction, known := transfer.Fraction()
+	if !known {
+		return fmt.Sprintf("%s, %s", formatBytes(transfer.Done), speed)
+	}
+	text := fmt.Sprintf("%s of %s (%.0f%%), %s", formatBytes(transfer.Done), formatBytes(transfer.Total), 100*fraction, speed)
+	if remaining, ok := transfer.Remaining(); ok && transfer.Done < transfer.Total {
+		text += ", " + formatElapsed(remaining) + " left"
+	}
+	return text
 }
 
 // capitalize upper-cases the first letter of s, for a stage name that opens

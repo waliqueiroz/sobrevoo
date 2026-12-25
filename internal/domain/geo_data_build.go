@@ -32,9 +32,14 @@ type SceneCatalog interface {
 // rendered by this tool itself — ready-made map tiles are never downloaded.
 // Concrete implementations live in internal/infra/outbound.
 type VectorSource interface {
-	// Features returns every feature of area the source knows. A failure to
-	// reach the source, or to read its answer, is ErrGeoDataDownloadFailed.
-	Features(ctx context.Context, area BoundingBox) ([]VectorFeature, error)
+	// Features returns every feature of area the source knows. Getting
+	// them can take long (a download of hundreds of megabytes, then reading
+	// it), so progress is called with each step the source goes through,
+	// and with how far a transfer got, as it goes; it may be nil. A failure
+	// to reach the source, or to read its answer, is
+	// ErrGeoDataDownloadFailed; a stopped context is
+	// ErrGeoDataBuildInterrupted.
+	Features(ctx context.Context, area BoundingBox, progress func(GeoDataBuildProgress)) ([]VectorFeature, error)
 }
 
 // RasterProcessor does the raster work of a build with an external tool the
@@ -883,7 +888,10 @@ type BuildStage string
 const (
 	BuildStageChecking                BuildStage = "checking"
 	BuildStageSearchingForScene       BuildStage = "searching for a scene"
-	BuildStageDownloadingMapFeatures  BuildStage = "downloading map features"
+	BuildStageGettingMapFeatures      BuildStage = "getting the map features"
+	BuildStageFindingMapRegion        BuildStage = "finding the OpenStreetMap region"
+	BuildStageDownloadingMapExtract   BuildStage = "downloading the OpenStreetMap extract"
+	BuildStageReadingMapExtract       BuildStage = "reading the OpenStreetMap extract"
 	BuildStageWarpingSatelliteImagery BuildStage = "warping satellite imagery"
 	BuildStageComposingBaseMap        BuildStage = "composing the base map"
 	BuildStageCroppingElevation       BuildStage = "cropping the elevation"
@@ -893,10 +901,60 @@ const (
 
 // GeoDataBuildProgress says which step of a build is starting, with a detail
 // worth showing next to it (the tool found, the scene chosen, the name being
-// registered) when there is one.
+// registered) when there is one, and — for a step that moves a known
+// amount of bytes, a download or the reading of a large file — how far it
+// got, reported again and again as it goes.
 type GeoDataBuildProgress struct {
 	Stage  BuildStage
 	Detail string
+
+	Transfer    TransferProgress
+	HasTransfer bool
+}
+
+// TransferProgress is how far a transfer of bytes got: how many are done,
+// how many there are in all (0 when unknown) and how long it has taken so
+// far. A download resumed from an earlier, interrupted one starts with
+// Resumed bytes already done, which did not take any of Elapsed.
+type TransferProgress struct {
+	Done    int64
+	Total   int64
+	Elapsed time.Duration
+	Resumed int64
+}
+
+// Fraction is the share of the transfer that is done, between 0 and 1, and
+// false when the total is unknown.
+func (t TransferProgress) Fraction() (float64, bool) {
+	if t.Total <= 0 {
+		return 0, false
+	}
+	return clamp(float64(t.Done)/float64(t.Total), 0, 1), true
+}
+
+// BytesPerSecond is the average speed of the transfer so far, 0 before any
+// time has passed. Bytes resumed from an earlier download do not count.
+func (t TransferProgress) BytesPerSecond() float64 {
+	moved := t.Done - t.Resumed
+	if t.Elapsed <= 0 || moved <= 0 {
+		return 0
+	}
+	return float64(moved) / t.Elapsed.Seconds()
+}
+
+// Remaining is how long the rest of the transfer should take at the
+// average speed so far, and false when that cannot be told: the total is
+// unknown, or nothing moved yet.
+func (t TransferProgress) Remaining() (time.Duration, bool) {
+	speed := t.BytesPerSecond()
+	if t.Total <= 0 || speed <= 0 {
+		return 0, false
+	}
+	left := t.Total - t.Done
+	if left < 0 {
+		left = 0
+	}
+	return time.Duration(float64(left) / speed * float64(time.Second)), true
 }
 
 // GeoDataBuildSummary says what a build made: the area, the style, the

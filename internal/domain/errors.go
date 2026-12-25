@@ -289,6 +289,10 @@ var (
 	// file: the external raster tool failing, or the base map not being
 	// composed.
 	ErrGeoDataBuildFailed = errors.New("geo data build failed")
+
+	// ErrCacheClearNotConfirmed reports "cache clear" run without
+	// confirmation: nothing was deleted.
+	ErrCacheClearNotConfirmed = errors.New("cache clear was not confirmed")
 )
 
 // AreaNotCoveredError is the error for an area that the registered geo data

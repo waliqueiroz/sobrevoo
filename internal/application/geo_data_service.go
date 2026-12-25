@@ -39,14 +39,21 @@ type GeoDataService interface {
 	// availability (FR-009, FR-010).
 	List() ([]domain.GeoDataSummary, error)
 
-	// Remove deletes the registered source with the given name, without
-	// touching the underlying data file on disk (FR-011, FR-012).
-	Remove(name string) error
+	// Remove deletes the registered source with the given name (FR-011,
+	// FR-012). Without deleteFile, the underlying data file is never
+	// touched. With it, the file is deleted too, but only when it is the
+	// tool's to delete — inside the data directory "geodata build" writes
+	// to, and not also pointed to by another registered source
+	// (GeoDataSource.FileDeletion); otherwise the removal says why it was
+	// kept (019-osm-extract-and-cleanup).
+	Remove(name string, deleteFile bool) (domain.SourceRemoval, error)
 
 	// Clear removes every registered source at once (010-geo-data-source-control
-	// FR-001, FR-002). Without confirmed, nothing is removed: it reports, via
+	// FR-001, FR-002), and with deleteFiles also the files that are the
+	// tool's to delete, the same way Remove does (019-osm-extract-and-cleanup).
+	// Without confirmed, nothing is removed: it reports, via
 	// ErrRegistryClearNotConfirmed, how many entries would be removed (FR-003).
-	Clear(confirmed bool) (removedCount int, err error)
+	Clear(confirmed, deleteFiles bool) ([]domain.SourceRemoval, error)
 
 	// CheckCoverage verifies whether the track read from reader is covered
 	// by the registered sources (FR-013 through FR-018), or, when selection
@@ -103,6 +110,10 @@ type GeoDataBuildDependencies struct {
 	BaseMapComposer domain.BaseMapComposer
 	Workspace       domain.Workspace
 	DataDirectory   string
+
+	// FileRemover deletes the files the build wrote, inside DataDirectory,
+	// when "geodata remove" or "geodata clear" is asked to delete them too.
+	FileRemover domain.FileRemover
 
 	CameraPlanService CameraPlanService
 	DefaultPlan       domain.PlanParameters
@@ -183,32 +194,84 @@ func (s *geoDataService) List() ([]domain.GeoDataSummary, error) {
 	return summaries, nil
 }
 
-func (s *geoDataService) Remove(name string) error {
-	_, found, err := s.repository.FindByName(name)
+func (s *geoDataService) Remove(name string, deleteFile bool) (domain.SourceRemoval, error) {
+	source, found, err := s.repository.FindByName(name)
 	if err != nil {
-		return err
+		return domain.SourceRemoval{}, err
 	}
 	if !found {
-		return domain.ErrDataSourceNotRegistered
+		return domain.SourceRemoval{}, domain.ErrDataSourceNotRegistered
 	}
 
-	return s.repository.Delete(name)
+	var remaining []domain.GeoDataSource
+	if deleteFile {
+		remaining, err = s.repository.List()
+		if err != nil {
+			return domain.SourceRemoval{}, err
+		}
+	}
+
+	if err := s.repository.Delete(name); err != nil {
+		return domain.SourceRemoval{}, err
+	}
+	removal := domain.SourceRemoval{Source: source}
+	if !deleteFile {
+		return removal, nil
+	}
+	return s.deleteFile(removal, remaining)
 }
 
-func (s *geoDataService) Clear(confirmed bool) (int, error) {
+func (s *geoDataService) Clear(confirmed, deleteFiles bool) ([]domain.SourceRemoval, error) {
 	sources, err := s.repository.List()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	if !confirmed {
-		return len(sources), fmt.Errorf("%w: %d entries would be removed; re-run with --confirm", domain.ErrRegistryClearNotConfirmed, len(sources))
+		return nil, fmt.Errorf("%w: %d entries would be removed; re-run with --confirm", domain.ErrRegistryClearNotConfirmed, len(sources))
 	}
 
 	if err := s.repository.Clear(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return len(sources), nil
+	removals := make([]domain.SourceRemoval, len(sources))
+	for i, source := range sources {
+		removals[i] = domain.SourceRemoval{Source: source}
+	}
+	if !deleteFiles {
+		return removals, nil
+	}
+	// Every entry is gone at once, so no remaining entry keeps a file: a
+	// file two entries shared is deleted once, by the first of them, and
+	// is already missing for the second.
+	for i := range removals {
+		removals[i], err = s.deleteFile(removals[i], nil)
+		if err != nil {
+			return removals, err
+		}
+	}
+	return removals, nil
+}
+
+// deleteFile deletes the file of a source already removed from the
+// registry, when it is the tool's to delete; remaining is the registry as
+// it was before the removal, which the rule consults for another source
+// pointing to the same file.
+func (s *geoDataService) deleteFile(removal domain.SourceRemoval, remaining []domain.GeoDataSource) (domain.SourceRemoval, error) {
+	deletable, kept := removal.Source.FileDeletion(s.build.DataDirectory, remaining)
+	if !deletable {
+		removal.FileKept = kept
+		return removal, nil
+	}
+	if !s.fileChecker.Exists(removal.Source.Path) {
+		removal.FileKept = domain.FileKeptMissing
+		return removal, nil
+	}
+	if err := s.build.FileRemover.Remove(removal.Source.Path); err != nil {
+		return removal, fmt.Errorf("removed %q from the registry, but could not delete its file %s: %w", removal.Source.Name, removal.Source.Path, err)
+	}
+	removal.FileDeleted = true
+	return removal, nil
 }
 
 func (s *geoDataService) CheckCoverage(reader io.Reader, selection domain.SourceSelection) (domain.CoverageReport, error) {
@@ -299,10 +362,11 @@ const maxBuildTrackBytes = 256 << 20
 func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request domain.GeoDataBuildRequest, progress func(domain.GeoDataBuildProgress)) (domain.GeoDataBuildSummary, error) {
 	b := s.build
 	summary := domain.GeoDataBuildSummary{Style: request.Style}
+	if progress == nil {
+		progress = func(domain.GeoDataBuildProgress) {}
+	}
 	report := func(stage domain.BuildStage, detail string) {
-		if progress != nil {
-			progress(domain.GeoDataBuildProgress{Stage: stage, Detail: detail})
-		}
+		progress(domain.GeoDataBuildProgress{Stage: stage, Detail: detail})
 	}
 	// fail is every way out with an error: an interruption is named as one,
 	// and a build that already registered some of its files says which stay
@@ -477,7 +541,7 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 
 	// The base map of the detail area, exactly as a build of that area
 	// alone makes it: its own scenes, its own canvas, and the map features.
-	detailMap, err := s.buildBaseMap(ctx, report, request, baseMapPart{
+	detailMap, err := s.buildBaseMap(ctx, progress, request, baseMapPart{
 		area:             detail,
 		name:             request.BaseMapName(),
 		path:             baseMapPath,
@@ -510,7 +574,7 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	surroundingsMap, err := s.buildBaseMap(ctx, report, request, baseMapPart{
+	surroundingsMap, err := s.buildBaseMap(ctx, progress, request, baseMapPart{
 		area:             area,
 		name:             request.SurroundingsName(),
 		path:             surroundingsPath,
@@ -561,8 +625,11 @@ type builtBaseMap struct {
 // scenes chosen for its area, or the shaded relief for the map style —
 // draws the map features over it when part asks for them, and composes it
 // into part.path. What it used is returned also when a later step fails.
-func (s *geoDataService) buildBaseMap(ctx context.Context, report func(domain.BuildStage, string), request domain.GeoDataBuildRequest, part baseMapPart) (builtBaseMap, error) {
+func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.GeoDataBuildProgress), request domain.GeoDataBuildRequest, part baseMapPart) (builtBaseMap, error) {
 	b := s.build
+	report := func(stage domain.BuildStage, detail string) {
+		progress(domain.GeoDataBuildProgress{Stage: stage, Detail: detail})
+	}
 	var built builtBaseMap
 
 	if request.Style != domain.BuildStyleMap {
@@ -578,8 +645,8 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, report func(domain.Bu
 	}
 
 	if part.withFeatures {
-		report(domain.BuildStageDownloadingMapFeatures, "")
-		features, err := b.VectorSource.Features(ctx, part.area)
+		report(domain.BuildStageGettingMapFeatures, "")
+		features, err := b.VectorSource.Features(ctx, part.area, progress)
 		if err != nil {
 			return built, err
 		}

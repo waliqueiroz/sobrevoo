@@ -73,18 +73,18 @@ func (mr *MockGeoDataServiceMockRecorder) CheckCoverage(reader, selection any) *
 }
 
 // Clear mocks base method.
-func (m *MockGeoDataService) Clear(confirmed bool) (int, error) {
+func (m *MockGeoDataService) Clear(confirmed, deleteFiles bool) ([]domain.SourceRemoval, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Clear", confirmed)
-	ret0, _ := ret[0].(int)
+	ret := m.ctrl.Call(m, "Clear", confirmed, deleteFiles)
+	ret0, _ := ret[0].([]domain.SourceRemoval)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Clear indicates an expected call of Clear.
-func (mr *MockGeoDataServiceMockRecorder) Clear(confirmed any) *gomock.Call {
+func (mr *MockGeoDataServiceMockRecorder) Clear(confirmed, deleteFiles any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Clear", reflect.TypeOf((*MockGeoDataService)(nil).Clear), confirmed)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Clear", reflect.TypeOf((*MockGeoDataService)(nil).Clear), confirmed, deleteFiles)
 }
 
 // ElevationAt mocks base method.
@@ -133,15 +133,16 @@ func (mr *MockGeoDataServiceMockRecorder) Register(name, path any) *gomock.Call 
 }
 
 // Remove mocks base method.
-func (m *MockGeoDataService) Remove(name string) error {
+func (m *MockGeoDataService) Remove(name string, deleteFile bool) (domain.SourceRemoval, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Remove", name)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret := m.ctrl.Call(m, "Remove", name, deleteFile)
+	ret0, _ := ret[0].(domain.SourceRemoval)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // Remove indicates an expected call of Remove.
-func (mr *MockGeoDataServiceMockRecorder) Remove(name any) *gomock.Call {
+func (mr *MockGeoDataServiceMockRecorder) Remove(name, deleteFile any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Remove", reflect.TypeOf((*MockGeoDataService)(nil).Remove), name)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Remove", reflect.TypeOf((*MockGeoDataService)(nil).Remove), name, deleteFile)
 }

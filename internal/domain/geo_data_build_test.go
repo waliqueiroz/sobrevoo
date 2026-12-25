@@ -1032,3 +1032,58 @@ func Test_SceneWarnings(t *testing.T) {
 		assert.Empty(t, domain.SceneWarnings(scenes))
 	})
 }
+
+func Test_TransferProgress(t *testing.T) {
+	t.Run("should say how much is done, how fast and how long is left", func(t *testing.T) {
+		// given
+		transfer := domain.TransferProgress{Done: 25, Total: 100, Elapsed: 5 * time.Second}
+
+		// when
+		fraction, known := transfer.Fraction()
+		remaining, estimated := transfer.Remaining()
+
+		// then
+		assert.True(t, known)
+		assert.Equal(t, 0.25, fraction)
+		assert.Equal(t, 5.0, transfer.BytesPerSecond())
+		assert.True(t, estimated)
+		assert.Equal(t, 15*time.Second, remaining)
+	})
+
+	t.Run("should not count what a resumed download already had towards its speed", func(t *testing.T) {
+		// given
+		transfer := domain.TransferProgress{Done: 60, Total: 100, Elapsed: 2 * time.Second, Resumed: 50}
+
+		// when
+		remaining, _ := transfer.Remaining()
+
+		// then
+		assert.Equal(t, 5.0, transfer.BytesPerSecond())
+		assert.Equal(t, 8*time.Second, remaining)
+	})
+
+	t.Run("should not tell the share or the time left of a transfer of unknown size", func(t *testing.T) {
+		// given
+		transfer := domain.TransferProgress{Done: 25, Elapsed: time.Second}
+
+		// when
+		_, known := transfer.Fraction()
+		_, estimated := transfer.Remaining()
+
+		// then
+		assert.False(t, known)
+		assert.False(t, estimated)
+	})
+
+	t.Run("should not tell the speed or the time left before any time has passed", func(t *testing.T) {
+		// given
+		transfer := domain.TransferProgress{Done: 0, Total: 100}
+
+		// when
+		_, estimated := transfer.Remaining()
+
+		// then
+		assert.Zero(t, transfer.BytesPerSecond())
+		assert.False(t, estimated)
+	})
+}
