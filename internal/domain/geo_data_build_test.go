@@ -593,6 +593,49 @@ func Test_GeoDataBuildRequest_EnsureNoConflicts(t *testing.T) {
 	})
 }
 
+func Test_GeoDataBuildRequest_EnsureDestinationsFree(t *testing.T) {
+	t.Run("should accept when no destination file is there", func(t *testing.T) {
+		// given
+		request, err := domain.NewGeoDataBuildRequest("passeio", domain.BuildStyleHybrid,
+			domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+		require.NoError(t, err)
+
+		// when
+		err = request.EnsureDestinationsFree(nil)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should refuse a destination file already there, naming it", func(t *testing.T) {
+		// given
+		request, err := domain.NewGeoDataBuildRequest("passeio", domain.BuildStyleHybrid,
+			domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+		require.NoError(t, err)
+
+		// when
+		err = request.EnsureDestinationsFree([]string{"/data/passeio.mbtiles"})
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
+		assert.ErrorContains(t, err, "/data/passeio.mbtiles")
+		assert.ErrorContains(t, err, "--force")
+	})
+
+	t.Run("should accept a destination file already there when forced", func(t *testing.T) {
+		// given
+		request, err := domain.NewGeoDataBuildRequest("passeio", domain.BuildStyleHybrid,
+			domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, true)
+		require.NoError(t, err)
+
+		// when
+		err = request.EnsureDestinationsFree([]string{"/data/passeio.mbtiles"})
+
+		// then
+		assert.NoError(t, err)
+	})
+}
+
 func Test_GeoDataBuildRequest_AttributionAndOrigin(t *testing.T) {
 	request := func(style domain.BuildStyle) domain.GeoDataBuildRequest {
 		built, err := domain.NewGeoDataBuildRequest("itaquara", style, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)

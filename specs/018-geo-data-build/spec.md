@@ -326,9 +326,13 @@ o aviso no resumo, com o comando terminando em sucesso.
 - **FR-009**: Sem `--force`, se já existe cobertura registrada e
   disponível que cobre a área inteira para algum dos tipos pedidos, o
   `build` DEVE recusar antes de qualquer download, nomeando a fonte e o
-  tipo já cobertos. Com `--force`, os arquivos são sobrescritos com
-  publicação atômica (nunca um arquivo parcial no lugar do antigo) e as
-  entradas do registro são substituídas.
+  tipo já cobertos. O mesmo vale para o arquivo de destino já existente
+  no diretório de dados (por exemplo, deixado por um `build` cuja entrada
+  foi removida do registro, que nenhuma checagem de nome ou cobertura
+  enxerga): sem `--force`, ele nunca é sobrescrito em silêncio, e a
+  recusa — antes de qualquer download — nomeia o arquivo. Com `--force`,
+  os arquivos são sobrescritos com publicação atômica (nunca um arquivo
+  parcial no lugar do antigo) e as entradas do registro são substituídas.
 - **FR-010**: A cena de satélite DEVE ser a de menor nuvem, entre as dos
   últimos 12 meses abaixo do teto pedido (`--max-cloud`, padrão 20%),
   cujo footprint cobre a área inteira; se nenhuma cobre sozinha, até duas

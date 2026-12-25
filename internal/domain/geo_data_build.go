@@ -269,6 +269,21 @@ func (r GeoDataBuildRequest) EnsureNoConflicts(area BoundingBox, registered, ava
 	return nil
 }
 
+// EnsureDestinationsFree refuses a build whose destination files are
+// already there, unless the request forces it: existing holds the
+// destination paths of the requested target that are already on disk — a
+// file an earlier build left behind after its registry entry was removed,
+// say, which no name or coverage check can see. Without --force it is
+// never overwritten in silence (ErrGeoDataAlreadyCovered, the refusal of
+// FR-009); with --force, replacing it is exactly what was asked.
+func (r GeoDataBuildRequest) EnsureDestinationsFree(existing []string) error {
+	if r.Force || len(existing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the file %q already exists; choose another name or re-run with --force to replace it",
+		ErrGeoDataAlreadyCovered, existing[0])
+}
+
 // BaseMapAttribution is the credit line the built base map carries, for what
 // its style is made of: the satellite scenes (with their years), the map
 // features, and — for the map style — the elevation the relief is shaded

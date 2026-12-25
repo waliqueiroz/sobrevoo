@@ -336,13 +336,29 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 		return fail(err)
 	}
 
+	// A destination file already on disk — left behind by an earlier build
+	// whose registry entry was removed, say — is refused too, before
+	// anything is downloaded: without --force, no file is overwritten in
+	// silence.
+	elevationPath := filepath.Join(s.dataDirectory, request.ElevationName()+".tif")
+	baseMapPath := filepath.Join(s.dataDirectory, request.BaseMapName()+".mbtiles")
+	var existing []string
+	if request.Target.IncludesElevation() && s.fileChecker.Exists(elevationPath) {
+		existing = append(existing, elevationPath)
+	}
+	if request.Target.IncludesBaseMap() && s.fileChecker.Exists(baseMapPath) {
+		existing = append(existing, baseMapPath)
+	}
+	if err := request.EnsureDestinationsFree(existing); err != nil {
+		return fail(err)
+	}
+
 	if err := s.workspace.EnsureDirectory(s.dataDirectory); err != nil {
 		return fail(err)
 	}
 
 	// The elevation first: it is the quick half, and the map style shades
 	// its relief from it.
-	elevationPath := filepath.Join(s.dataDirectory, request.ElevationName()+".tif")
 	if request.Target.IncludesElevation() {
 		report(domain.BuildStageCroppingElevation, "")
 		if err := s.rasterProcessor.CropElevation(ctx, area, elevationPath); err != nil {
@@ -419,14 +435,13 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	if request.Style != domain.BuildStyleMap {
 		report(domain.BuildStageComposingBaseMap, "")
 	}
-	destination := filepath.Join(s.dataDirectory, request.BaseMapName()+".mbtiles")
 	err = s.baseMapComposer.Compose(ctx, domain.ComposeRequest{
 		BaseImagePath: baseImage,
 		Area:          area,
 		Style:         request.Style,
 		Labels:        request.Labels,
 		Features:      features,
-		Destination:   destination,
+		Destination:   baseMapPath,
 		Name:          request.BaseMapName(),
 		Attribution:   request.BaseMapAttribution(scenes),
 	})
@@ -435,7 +450,7 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	}
 
 	report(domain.BuildStageRegistering, request.BaseMapName())
-	baseMap, err := s.register(request.BaseMapName(), destination, request.BaseMapOrigin(scenes), request.Force)
+	baseMap, err := s.register(request.BaseMapName(), baseMapPath, request.BaseMapOrigin(scenes), request.Force)
 	if err != nil {
 		return fail(err)
 	}

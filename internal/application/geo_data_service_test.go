@@ -857,6 +857,10 @@ func newBuildMocks(t *testing.T) *buildMocks {
 	}
 	m.service = application.NewGeoDataService(m.repository, m.inspector, m.fileChecker, m.track, nil,
 		m.catalog, m.vector, m.raster, m.composer, m.workspace, buildDataDirectory)
+	// The destination files of the scenarios are not on disk, unless a
+	// scenario says otherwise under another name.
+	m.fileChecker.EXPECT().Exists(buildElevationPath).Return(false).AnyTimes()
+	m.fileChecker.EXPECT().Exists(buildBaseMapPath).Return(false).AnyTimes()
 	return m
 }
 
@@ -1147,6 +1151,31 @@ func Test_geoDataService_Build(t *testing.T) {
 		// then
 		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
 		assert.ErrorContains(t, err, "europa")
+	})
+
+	t.Run("should refuse a destination file already on disk, without downloading anything", func(t *testing.T) {
+		// given an empty registry, but the base map file of the name is
+		// already there — left behind by a build whose entry was removed
+		m := newBuildMocks(t)
+		m.expectProbe()
+		m.expectClean()
+		m.expectEmptyRegistry()
+		m.fileChecker.EXPECT().Exists(buildDataDirectory + "/pedalada-elevation.tif").Return(false)
+		m.fileChecker.EXPECT().Exists(buildDataDirectory + "/pedalada.mbtiles").Return(true)
+		m.raster.EXPECT().CropElevation(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.vector.EXPECT().Features(gomock.Any(), gomock.Any()).Times(0)
+		request, err := domain.NewGeoDataBuildRequest("pedalada", domain.BuildStyleHybrid,
+			domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+		require.NoError(t, err)
+
+		// when
+		_, err = m.service.Build(context.Background(), strings.NewReader(""), request, nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataAlreadyCovered)
+		assert.ErrorContains(t, err, "pedalada.mbtiles")
+		assert.ErrorContains(t, err, "--force")
 	})
 
 	t.Run("should replace the entries of the same names when forced", func(t *testing.T) {
