@@ -30,10 +30,14 @@ import (
 )
 
 const (
-	// minZoom and maxZoom are the tile levels a built base map carries.
+	// minZoom and maxZoom bound the tile levels a built base map carries.
 	// Level 17 is about 1.2 m/px at the equator, just past the 1.5 m/px
 	// canvas, so the closest camera never asks for detail that is not
-	// there; level 11 still shows the whole area of a long track.
+	// there; level 11 still shows the whole area of a long track. The most
+	// detailed level actually written follows the resolution of the canvas
+	// (topZoom): a large area is warped onto a coarser canvas, and writing
+	// level-17 tiles of it would only upscale the same pixels into far
+	// more tiles.
 	minZoom = 11
 	maxZoom = 17
 
@@ -188,11 +192,25 @@ func mercator(longitude, latitude float64) (x, y float64) {
 		earthRadiusMeters * math.Log(math.Tan(math.Pi/4+latitude*math.Pi/360))
 }
 
+// topZoom is the most detailed tile level worth writing for a canvas of
+// the given resolution: the first level whose pixels are at least as fine
+// as the canvas pixels, held to [minZoom, maxZoom]. A tile pixel at level
+// z covers EquatorResolution/2^z meters of the Mercator plane — the same
+// plane the canvas resolution is measured on — so the level follows from
+// the canvas alone. The slice reads the levels a file offers and clamps
+// its choice to them, so a base map that stops short of maxZoom is read
+// exactly like any other.
+func topZoom(projection projection) int {
+	zoom := int(math.Ceil(math.Log2(domain.EquatorResolution / projection.resolution)))
+	return min(maxZoom, max(minZoom, zoom))
+}
+
 // writeMBTiles cuts the canvas into tiles of every level from minZoom to
-// maxZoom and writes them, with the metadata, as an MBTiles database at
-// path. Tile rows are counted from the south (TMS), as MBTiles stores them;
-// the declared bounds are the exact extent of the most detailed level's
-// tiles, which is the area the file really has data for.
+// the top level its resolution is worth (topZoom) and writes them, with
+// the metadata, as an MBTiles database at path. Tile rows are counted from
+// the south (TMS), as MBTiles stores them; the declared bounds are the
+// exact extent of the most detailed level's tiles, which is the area the
+// file really has data for.
 func writeMBTiles(ctx context.Context, path string, canvas *image.RGBA, projection projection, request domain.ComposeRequest) error {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -228,10 +246,11 @@ func writeMBTiles(ctx context.Context, path string, canvas *image.RGBA, projecti
 	}
 	defer transaction.Rollback()
 
-	if err := insertMetadata(ctx, transaction, request); err != nil {
+	top := topZoom(projection)
+	if err := insertMetadata(ctx, transaction, request, top); err != nil {
 		return err
 	}
-	if err := insertTiles(ctx, transaction, canvas, projection, request.Area); err != nil {
+	if err := insertTiles(ctx, transaction, canvas, projection, request.Area, top); err != nil {
 		return err
 	}
 	if err := transaction.Commit(); err != nil {
@@ -242,18 +261,20 @@ func writeMBTiles(ctx context.Context, path string, canvas *image.RGBA, projecti
 
 // insertMetadata writes the MBTiles metadata: the name and attribution of
 // the request, the format and levels of the tiles, and the bounds and
-// center the registry reads back.
-func insertMetadata(ctx context.Context, transaction *sql.Tx, request domain.ComposeRequest) error {
-	bounds := request.Area.TileRange(maxZoom)[0].Bounds()
+// center the registry reads back. top is the most detailed level written:
+// the bounds are the extent of its tiles, and the center zoom is held to
+// the levels the file has.
+func insertMetadata(ctx context.Context, transaction *sql.Tx, request domain.ComposeRequest, top int) error {
+	bounds := request.Area.TileRange(top)[0].Bounds()
 	metadata := [][2]string{
 		{"name", request.Name},
 		{"format", "png"},
 		{"bounds", number(bounds.MinLongitude) + "," + number(bounds.MinLatitude) + "," +
 			number(bounds.MaxLongitude) + "," + number(bounds.MaxLatitude)},
 		{"center", number((request.Area.MinLongitude+request.Area.MaxLongitude)/2) + "," +
-			number((request.Area.MinLatitude+request.Area.MaxLatitude)/2) + ",13"},
+			number((request.Area.MinLatitude+request.Area.MaxLatitude)/2) + "," + strconv.Itoa(min(13, top))},
 		{"minzoom", strconv.Itoa(minZoom)},
-		{"maxzoom", strconv.Itoa(maxZoom)},
+		{"maxzoom", strconv.Itoa(top)},
 	}
 	if request.Attribution != "" {
 		metadata = append(metadata, [2]string{"attribution", request.Attribution})
@@ -274,12 +295,12 @@ type cutTile struct {
 	err        error
 }
 
-// insertTiles cuts and inserts every tile covering area. Cutting and
-// encoding the tiles is the slow part of a build — thousands of PNGs — so
-// it runs on several goroutines; the inserts stay on this one, in the one
-// transaction. The order tiles land in the file is not promised, and
-// nothing reads it.
-func insertTiles(ctx context.Context, transaction *sql.Tx, canvas *image.RGBA, projection projection, area domain.BoundingBox) error {
+// insertTiles cuts and inserts every tile covering area, from minZoom to
+// top. Cutting and encoding the tiles is the slow part of a build —
+// thousands of PNGs — so it runs on several goroutines; the inserts stay
+// on this one, in the one transaction. The order tiles land in the file
+// is not promised, and nothing reads it.
+func insertTiles(ctx context.Context, transaction *sql.Tx, canvas *image.RGBA, projection projection, area domain.BoundingBox, top int) error {
 	ctx, stopCutting := context.WithCancel(ctx)
 	defer stopCutting()
 
@@ -311,7 +332,7 @@ func insertTiles(ctx context.Context, transaction *sql.Tx, canvas *image.RGBA, p
 	}
 	go func() {
 		defer close(jobs)
-		for zoom := minZoom; zoom <= maxZoom; zoom++ {
+		for zoom := minZoom; zoom <= top; zoom++ {
 			tiles := area.TileRange(zoom)[0]
 			for y := tiles.MinY; y <= tiles.MaxY; y++ {
 				for x := tiles.MinX; x <= tiles.MaxX; x++ {

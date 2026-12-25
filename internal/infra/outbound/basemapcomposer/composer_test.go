@@ -26,12 +26,20 @@ var testArea = domain.BoundingBox{
 }
 
 // baseImage writes a solid-color PNG of the canvas size and returns its
-// path.
+// path. The canvas is fine enough for the test area — about 1.1 m/px —
+// that the composed map carries every level up to 17.
 func baseImage(t *testing.T, fill color.NRGBA) string {
 	t.Helper()
-	canvas := image.NewRGBA(image.Rect(0, 0, 512, 384))
-	for y := 0; y < 384; y++ {
-		for x := 0; x < 512; x++ {
+	return baseImageSized(t, fill, 2048, 1536)
+}
+
+// baseImageSized is baseImage with the canvas size given, for a canvas
+// coarser than the one a build of the test area would warp.
+func baseImageSized(t *testing.T, fill color.NRGBA, width, height int) string {
+	t.Helper()
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
 			canvas.Set(x, y, fill)
 		}
 	}
@@ -293,6 +301,39 @@ func Test_Composer_Compose(t *testing.T) {
 		}))
 	})
 
+	t.Run("should stop at the zoom the canvas resolution is worth, not upscale into level 17", func(t *testing.T) {
+		// given a canvas of about 4.3 m/px over the test area, as a large
+		// area warped onto the capped canvas would be: level 16 tiles
+		// (about 2.4 m/px) are already finer than the canvas
+		base := baseImageSized(t, color.NRGBA{60, 120, 50, 255}, 512, 384)
+		destination := filepath.Join(t.TempDir(), "itaquara.mbtiles")
+
+		// when
+		err := New().Compose(context.Background(),
+			composeRequest(base, destination, domain.BuildStyleHybrid))
+
+		// then
+		require.NoError(t, err)
+		db := openMBTiles(t, destination)
+		found := metadata(t, db)
+		assert.Equal(t, "11", found["minzoom"])
+		assert.Equal(t, "16", found["maxzoom"])
+
+		var beyond int
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tiles WHERE zoom_level > 16`).Scan(&beyond))
+		assert.Equal(t, 0, beyond, "no tile past the level the canvas is worth")
+
+		// and the declared bounds are the extent of the level-16 tiles
+		bounds := strings.Split(found["bounds"], ",")
+		require.Len(t, bounds, 4)
+		extent := testArea.TileRange(16)[0].Bounds()
+		for i, expected := range []float64{extent.MinLongitude, extent.MinLatitude, extent.MaxLongitude, extent.MaxLatitude} {
+			actual, err := strconv.ParseFloat(bounds[i], 64)
+			require.NoError(t, err)
+			assert.InDelta(t, expected, actual, 1e-9)
+		}
+	})
+
 	t.Run("should keep the previous file when the base image cannot be read", func(t *testing.T) {
 		// given
 		destination := filepath.Join(t.TempDir(), "itaquara.mbtiles")
@@ -322,5 +363,27 @@ func Test_Composer_Compose(t *testing.T) {
 		// then
 		assert.ErrorIs(t, err, domain.ErrGeoDataBuildInterrupted)
 		assert.NoFileExists(t, destination)
+	})
+}
+
+func Test_topZoom(t *testing.T) {
+	t.Run("should reach level 17 for the usual 1.5 m/px canvas", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 17, topZoom(projection{resolution: 1.5}))
+	})
+
+	t.Run("should stop a level short for a canvas twice as coarse", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 16, topZoom(projection{resolution: 3}))
+	})
+
+	t.Run("should not go past level 17 for a finer canvas", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 17, topZoom(projection{resolution: 0.5}))
+	})
+
+	t.Run("should not go below level 11 for a very coarse canvas", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 11, topZoom(projection{resolution: 1000}))
 	})
 }

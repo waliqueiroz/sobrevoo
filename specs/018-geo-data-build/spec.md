@@ -351,9 +351,16 @@ o aviso no resumo, com o comando terminando em sucesso.
   `check`, `slice`, `fly` e `geodata elevation` os usem sem nenhuma
   mudança. Remover a entrada do registro nunca apaga o arquivo.
 - **FR-013**: O mapa base construído DEVE cobrir a área pedida nos níveis
-  de detalhe que o recorte já usa (zooms 11–17), com a extensão declarada
-  igual à extensão real dos tiles do zoom máximo, e carregar a atribuição
-  exigida pelas licenças das fontes usadas naquele estilo.
+  de detalhe que o recorte já usa (zooms 11 até no máximo 17), com a
+  extensão declarada igual à extensão real dos tiles do zoom máximo
+  escrito, e carregar a atribuição exigida pelas licenças das fontes
+  usadas naquele estilo. O zoom máximo escrito segue a resolução real do
+  canvas: uma área grande é deformada num canvas mais grosso (teto de
+  tamanho), e escrever tiles de zoom 17 dela só ampliaria os mesmos
+  pixels em muito mais tiles — o mapa para no primeiro zoom cujos pixels
+  já são tão finos quanto os do canvas. O recorte lê os níveis que o
+  arquivo oferece e limita a escolha a eles, então um mapa que para antes
+  do 17 é lido como qualquer outro.
 - **FR-014**: Cada entrada registrada pelo `build` DEVE carregar a sua
   procedência (fontes usadas, cena e data quando houver, estilo), e
   `geodata list` DEVE mostrá-la. Entradas registradas à mão continuam sem
