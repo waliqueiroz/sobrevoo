@@ -318,7 +318,25 @@ type SatelliteScene struct {
 	Date              time.Time
 	CloudCoverPercent float64
 	ImageURL          string
-	Footprint         BoundingBox
+
+	// Footprint is the bounding box of the scene: a quick pre-filter for
+	// coverage, never the coverage itself — a scene is a rotated strip, so
+	// the corners of its box can hold no imagery at all.
+	Footprint BoundingBox
+
+	// Outline is the actual footprint of the scene, the polygon (or
+	// polygons) its imagery really covers. Empty when the catalog gave no
+	// geometry; then the Footprint box itself stands for the outline.
+	Outline []FootprintPolygon
+}
+
+// FootprintPolygon is one polygon of a scene footprint: the ring of its
+// outer edge and the rings of any holes in it. A ring is a list of
+// coordinates, closed back on itself or not — the last point joins the
+// first either way.
+type FootprintPolygon struct {
+	Outer []Coordinate
+	Holes [][]Coordinate
 }
 
 // SelectScenes chooses the scenes to build the imagery of area from: the
@@ -326,6 +344,10 @@ type SatelliteScene struct {
 // complementary ones whose footprints together cover it, preferring the
 // least cloudy scenes; failing that, nil — the caller reports
 // ErrNoSceneFound. The given slice is left as it was.
+//
+// Coverage is judged on the outline of each scene, not on its bounding
+// box: the box only pre-filters, and a scene whose box contains the area
+// but whose rotated strip misses a corner of it does not cover it.
 func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 	ordered := make([]SatelliteScene, len(scenes))
 	copy(ordered, scenes)
@@ -336,19 +358,156 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 		return ordered[i].ID < ordered[j].ID
 	})
 
-	for _, scene := range ordered {
-		if scene.Footprint.ContainsBox(area) {
+	// An area crossing the antimeridian has no plain outline test — the
+	// build refuses such an area before selecting scenes — so only the
+	// bounding boxes speak there.
+	if area.CrossesAntimeridian {
+		for _, scene := range ordered {
+			if scene.Footprint.ContainsBox(area) {
+				return []SatelliteScene{scene}
+			}
+		}
+		return nil
+	}
+
+	// grids caches, per scene, which points of the coverage grid its
+	// outline holds, so the pair search does not test the same outline
+	// against the same points again and again.
+	grids := make([][]bool, len(ordered))
+	gridOf := func(i int) []bool {
+		if grids[i] == nil {
+			grids[i] = ordered[i].coverageGrid(area)
+		}
+		return grids[i]
+	}
+
+	for i, scene := range ordered {
+		if scene.Footprint.ContainsBox(area) && allCovered(gridOf(i)) {
 			return []SatelliteScene{scene}
 		}
 	}
 	for i := 0; i < len(ordered); i++ {
 		for j := i + 1; j < len(ordered); j++ {
-			if togetherCover(ordered[i].Footprint, ordered[j].Footprint, area) {
+			if !togetherCover(ordered[i].Footprint, ordered[j].Footprint, area) {
+				continue
+			}
+			if togetherCoverGrid(gridOf(i), gridOf(j)) {
 				return []SatelliteScene{ordered[i], ordered[j]}
 			}
 		}
 	}
 	return nil
+}
+
+// coverageGridIntervals is how many steps the coverage grid of an area is
+// cut into, on each axis: every grid point, the corners and edges of the
+// area included, has to fall inside the outline for the scene to cover the
+// area. The step is fine enough that a footprint edge crossing the area
+// leaves grid points outside — a gap narrower than one step of the grid
+// (under a hundred meters on a typical build area) is the most that can
+// slip through, at the very edge of the imagery.
+const coverageGridIntervals = 128
+
+// coverageGrid says, for each point of the grid over area, whether the
+// outline of the scene holds it.
+func (s SatelliteScene) coverageGrid(area BoundingBox) []bool {
+	points := coverageGridIntervals + 1
+	grid := make([]bool, points*points)
+	for row := 0; row < points; row++ {
+		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/coverageGridIntervals
+		for column := 0; column < points; column++ {
+			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/coverageGridIntervals
+			grid[row*points+column] = s.coversPoint(latitude, longitude)
+		}
+	}
+	return grid
+}
+
+// coversPoint reports whether the outline of the scene holds the point,
+// boundary included. A scene without an outline is held to its bounding
+// box.
+func (s SatelliteScene) coversPoint(latitude, longitude float64) bool {
+	if len(s.Outline) == 0 {
+		return s.Footprint.Contains(latitude, longitude)
+	}
+	for _, polygon := range s.Outline {
+		if !ringContains(polygon.Outer, latitude, longitude) {
+			continue
+		}
+		inHole := false
+		for _, hole := range polygon.Holes {
+			if ringContains(hole, latitude, longitude) {
+				inHole = true
+				break
+			}
+		}
+		if !inHole {
+			return true
+		}
+	}
+	return false
+}
+
+// ringContains reports whether the ring holds the point, boundary
+// included: a point on an edge is in, any other is counted by the ray
+// cast east from it.
+func ringContains(ring []Coordinate, latitude, longitude float64) bool {
+	if len(ring) < 3 {
+		return false
+	}
+	inside := false
+	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
+		from, to := ring[j], ring[i]
+		if onSegment(from, to, latitude, longitude) {
+			return true
+		}
+		if (from.Latitude > latitude) != (to.Latitude > latitude) {
+			crossing := from.Longitude +
+				(latitude-from.Latitude)/(to.Latitude-from.Latitude)*(to.Longitude-from.Longitude)
+			if longitude < crossing {
+				inside = !inside
+			}
+		}
+	}
+	return inside
+}
+
+// onSegment reports whether the point lies on the segment from–to, within
+// a hair of it: coordinates off a catalog carry a few decimal places, so
+// the tolerance only has to absorb their rounding.
+func onSegment(from, to Coordinate, latitude, longitude float64) bool {
+	const tolerance = 1e-9 // degrees, about a tenth of a millimeter
+	cross := (longitude-from.Longitude)*(to.Latitude-from.Latitude) -
+		(latitude-from.Latitude)*(to.Longitude-from.Longitude)
+	length := math.Hypot(to.Longitude-from.Longitude, to.Latitude-from.Latitude)
+	if length == 0 || math.Abs(cross)/length > tolerance {
+		return false
+	}
+	return latitude >= math.Min(from.Latitude, to.Latitude)-tolerance &&
+		latitude <= math.Max(from.Latitude, to.Latitude)+tolerance &&
+		longitude >= math.Min(from.Longitude, to.Longitude)-tolerance &&
+		longitude <= math.Max(from.Longitude, to.Longitude)+tolerance
+}
+
+// allCovered reports whether every point of the grid is covered.
+func allCovered(grid []bool) bool {
+	for _, covered := range grid {
+		if !covered {
+			return false
+		}
+	}
+	return true
+}
+
+// togetherCoverGrid reports whether every point of the grid is covered by
+// at least one of the two grids.
+func togetherCoverGrid(first, second []bool) bool {
+	for i := range first {
+		if !first[i] && !second[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // togetherCover reports whether two footprints together cover area. The

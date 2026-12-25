@@ -104,6 +104,92 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		assert.Equal(t, 50.0, request["limit"])
 	})
 
+	t.Run("should read the footprint outline of a Polygon geometry", func(t *testing.T) {
+		// given a scene whose footprint is a diagonal strip: its box
+		// contains the test area, its outline does not
+		catalog, _ := catalogServing(t, http.StatusOK, `{
+			"type": "FeatureCollection",
+			"features": [{
+				"id": "diagonal",
+				"bbox": [-40.2, -13.9, -39.2, -12.9],
+				"geometry": {"type": "Polygon", "coordinates": [[
+					[-40.2, -13.9], [-39.2, -13.9], [-40.2, -12.9], [-40.2, -13.9]
+				]]},
+				"properties": {"datetime": "2026-11-30T13:12:41Z", "eo:cloud_cover": 4.5},
+				"assets": {"visual": {"href": "https://example.test/TCI.tif"}}
+			}]
+		}`)
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, scenes, 1)
+		assert.Equal(t, []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+			{Latitude: -13.9, Longitude: -40.2},
+			{Latitude: -13.9, Longitude: -39.2},
+			{Latitude: -12.9, Longitude: -40.2},
+			{Latitude: -13.9, Longitude: -40.2},
+		}}}, scenes[0].Outline)
+		assert.Equal(t, domain.BoundingBox{
+			MinLatitude: -13.9, MaxLatitude: -12.9,
+			MinLongitude: -40.2, MaxLongitude: -39.2,
+		}, scenes[0].Footprint)
+	})
+
+	t.Run("should read a MultiPolygon footprint and derive the box when the catalog states none", func(t *testing.T) {
+		// given
+		catalog, _ := catalogServing(t, http.StatusOK, `{
+			"type": "FeatureCollection",
+			"features": [{
+				"id": "split",
+				"geometry": {"type": "MultiPolygon", "coordinates": [
+					[[[-40.2, -13.9], [-39.7, -13.9], [-39.7, -12.9], [-40.2, -12.9], [-40.2, -13.9]]],
+					[[[-39.7, -13.9], [-39.2, -13.9], [-39.2, -12.9], [-39.7, -12.9], [-39.7, -13.9]],
+					 [[-39.6, -13.8], [-39.5, -13.8], [-39.5, -13.7], [-39.6, -13.8]]]
+				]},
+				"properties": {"datetime": "2026-11-30T13:12:41Z", "eo:cloud_cover": 4.5},
+				"assets": {"visual": {"href": "https://example.test/TCI.tif"}}
+			}]
+		}`)
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, scenes, 1)
+		require.Len(t, scenes[0].Outline, 2)
+		assert.Empty(t, scenes[0].Outline[0].Holes)
+		require.Len(t, scenes[0].Outline[1].Holes, 1)
+		assert.Equal(t, domain.BoundingBox{
+			MinLatitude: -13.9, MaxLatitude: -12.9,
+			MinLongitude: -40.2, MaxLongitude: -39.2,
+		}, scenes[0].Footprint)
+	})
+
+	t.Run("should leave out a scene whose geometry cannot be read", func(t *testing.T) {
+		// given
+		catalog, _ := catalogServing(t, http.StatusOK, `{
+			"type": "FeatureCollection",
+			"features": [{
+				"id": "broken-geometry",
+				"bbox": [-40.2, -13.9, -39.2, -12.9],
+				"geometry": {"type": "Polygon", "coordinates": "not coordinates"},
+				"properties": {"datetime": "2026-11-30T13:12:41Z", "eo:cloud_cover": 4.5},
+				"assets": {"visual": {"href": "https://example.test/TCI.tif"}}
+			}]
+		}`)
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		assert.Empty(t, scenes)
+	})
+
 	t.Run("should return no scene and no error when the catalog finds none", func(t *testing.T) {
 		// given
 		catalog, _ := catalogServing(t, http.StatusOK, `{"type":"FeatureCollection","features":[]}`)

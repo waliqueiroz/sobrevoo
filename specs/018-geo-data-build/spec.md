@@ -332,7 +332,11 @@ o aviso no resumo, com o comando terminando em sucesso.
   cujo footprint cobre a área inteira; se nenhuma cobre sozinha, até duas
   cenas complementares DEVEM ser combinadas; se nem assim a área é
   coberta, o mapa base é recusado com erro próprio que sugere aumentar o
-  teto de nuvem.
+  teto de nuvem. A cobertura DEVE ser julgada pela geometria real do
+  footprint (a faixa rotacionada da cena, `Polygon`/`MultiPolygon` do
+  catálogo), nunca só pela sua caixa envolvente — os cantos da caixa podem
+  não ter imagem nenhuma; a caixa serve apenas como pré-filtro. No mosaico
+  de duas cenas, onde elas se sobrepõem vale a imagem da menos nublada.
 - **FR-011**: Cada arquivo construído DEVE ser registrado pelo mesmo fluxo
   interno do registro manual (mesma inspeção de conteúdo, mesma área
   detectada do arquivo), assim que fica pronto, na ordem elevação

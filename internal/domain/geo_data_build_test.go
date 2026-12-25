@@ -231,6 +231,102 @@ func Test_SelectScenes(t *testing.T) {
 		assert.Nil(t, selected)
 	})
 
+	t.Run("should skip a clearer scene whose diagonal outline misses a corner its box contains", func(t *testing.T) {
+		// given a scene whose box contains the area but whose outline is
+		// the triangle below the diagonal of the area, so the north-east
+		// corner of the area has no imagery
+		diagonal := scene("diagonal", 1, covering)
+		diagonal.Outline = []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+			{Latitude: 40, Longitude: 10},
+			{Latitude: 40, Longitude: 11},
+			{Latitude: 41, Longitude: 10},
+		}}}
+		whole := scene("whole", 12, covering)
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{diagonal, whole}, buildArea)
+
+		// then
+		require.Len(t, selected, 1)
+		assert.Equal(t, "whole", selected[0].ID)
+	})
+
+	t.Run("should pick two scenes whose diagonal outlines together cover the area", func(t *testing.T) {
+		// given two triangles that split the area along its diagonal,
+		// each missing the half the other holds
+		below := scene("below", 4, covering)
+		below.Outline = []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+			{Latitude: 40, Longitude: 10},
+			{Latitude: 40, Longitude: 11},
+			{Latitude: 41, Longitude: 10},
+		}}}
+		above := scene("above", 6, covering)
+		above.Outline = []domain.FootprintPolygon{{Outer: []domain.Coordinate{
+			{Latitude: 41, Longitude: 11},
+			{Latitude: 40, Longitude: 11},
+			{Latitude: 41, Longitude: 10},
+		}}}
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{above, below}, buildArea)
+
+		// then
+		require.Len(t, selected, 2)
+		assert.Equal(t, "below", selected[0].ID)
+		assert.Equal(t, "above", selected[1].ID)
+	})
+
+	t.Run("should not pick a scene whose outline has a hole over the area", func(t *testing.T) {
+		// given
+		holed := scene("holed", 1, covering)
+		holed.Outline = []domain.FootprintPolygon{{
+			Outer: []domain.Coordinate{
+				{Latitude: 39, Longitude: 9},
+				{Latitude: 39, Longitude: 12},
+				{Latitude: 42, Longitude: 12},
+				{Latitude: 42, Longitude: 9},
+			},
+			Holes: [][]domain.Coordinate{{
+				{Latitude: 40.4, Longitude: 10.4},
+				{Latitude: 40.4, Longitude: 10.6},
+				{Latitude: 40.6, Longitude: 10.6},
+				{Latitude: 40.6, Longitude: 10.4},
+			}},
+		}}
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{holed}, buildArea)
+
+		// then
+		assert.Nil(t, selected)
+	})
+
+	t.Run("should pick a scene whose outline is two polygons that together cover the area", func(t *testing.T) {
+		// given a footprint split in two halves, as a MultiPolygon
+		split := scene("split", 3, covering)
+		split.Outline = []domain.FootprintPolygon{
+			{Outer: []domain.Coordinate{
+				{Latitude: 40, Longitude: 10},
+				{Latitude: 40, Longitude: 10.5},
+				{Latitude: 41, Longitude: 10.5},
+				{Latitude: 41, Longitude: 10},
+			}},
+			{Outer: []domain.Coordinate{
+				{Latitude: 40, Longitude: 10.5},
+				{Latitude: 40, Longitude: 11},
+				{Latitude: 41, Longitude: 11},
+				{Latitude: 41, Longitude: 10.5},
+			}},
+		}
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{split}, buildArea)
+
+		// then
+		require.Len(t, selected, 1)
+		assert.Equal(t, "split", selected[0].ID)
+	})
+
 	t.Run("should return nothing when there are no scenes", func(t *testing.T) {
 		// given / when
 		selected := domain.SelectScenes(nil, buildArea)
