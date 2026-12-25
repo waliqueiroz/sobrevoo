@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/waliqueiroz/sobrevoo/internal/domain"
@@ -99,8 +100,11 @@ func NewSource(cacheDirectory string) Source {
 }
 
 // Features returns the roads, water and named places of area, from the
-// extract of the smallest Geofabrik region that covers it, downloading the
-// index and the extract only when no fresh copy is in the cache.
+// extracts of the smallest Geofabrik regions that together cover it —
+// usually one region, two neighbors across a border —, downloading the
+// index and an extract only when no fresh copy is in the cache. Before an
+// extract of a whole country or continent is downloaded, progress says how
+// big it is.
 func (s Source) Features(ctx context.Context, area domain.BoundingBox, progress func(domain.GeoDataBuildProgress)) ([]domain.VectorFeature, error) {
 	if progress == nil {
 		progress = func(domain.GeoDataBuildProgress) {}
@@ -114,24 +118,70 @@ func (s Source) Features(ctx context.Context, area domain.BoundingBox, progress 
 	if err != nil {
 		return nil, err
 	}
-	chosen, ok := smallestCovering(regions, area)
+	chosen, ok := smallestCover(regions, area)
 	if !ok {
 		return nil, fmt.Errorf("%w: no Geofabrik region covers the whole area %s", domain.ErrGeoDataDownloadFailed, describeArea(area))
 	}
-	progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageFindingMapRegion, Detail: chosen.label()})
-
-	path, detail, err := s.extract(ctx, chosen, progress)
-	if err != nil {
-		return nil, err
+	labels := make([]string, len(chosen))
+	for i, member := range chosen {
+		labels[i] = member.label()
 	}
+	progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageFindingMapRegion, Detail: strings.Join(labels, " + ")})
 
 	buffered, err := area.Expanded(s.bufferMeters)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", domain.ErrGeoDataDownloadFailed, err)
 	}
-	return s.read(ctx, path, area, buffered, func(transfer domain.TransferProgress) {
-		progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageReadingMapExtract, Detail: detail, Transfer: transfer, HasTransfer: true})
-	})
+	collected := newCollector(area, buffered)
+	for i, member := range chosen {
+		s.warnIfLarge(ctx, member, regions, progress)
+		path, detail, err := s.extract(ctx, member, progress)
+		if err != nil {
+			return nil, err
+		}
+		if len(chosen) > 1 {
+			detail = fmt.Sprintf("%s (%d of %d)", detail, i+1, len(chosen))
+		}
+		err = s.read(ctx, path, collected, func(transfer domain.TransferProgress) {
+			progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageReadingMapExtract, Detail: detail, Transfer: transfer, HasTransfer: true})
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return collected.features(), nil
+}
+
+// warnIfLarge says, before an extract of a whole country or continent is
+// downloaded, how big it is: no smaller regions cover the area, and the
+// download can take gigabytes. Nothing is said for a fresh cached copy, or
+// when the server does not tell the size.
+func (s Source) warnIfLarge(ctx context.Context, chosen region, regions []region, progress func(domain.GeoDataBuildProgress)) {
+	if depth(chosen, regions) > 1 || s.isFresh(chosen) {
+		return
+	}
+	size, ok := s.size(ctx, chosen.PBF)
+	if !ok {
+		return
+	}
+	progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageFindingMapRegion, Detail: fmt.Sprintf(
+		"no smaller regions cover the area, so the extract of all of %s is downloaded: %s", chosen.Name, describeSize(size))})
+}
+
+// describeSize is a size in bytes as a person reads it.
+func describeSize(bytes int64) string {
+	const unit = 1024
+	value := float64(bytes)
+	for _, suffix := range []string{"B", "KiB", "MiB"} {
+		if value < unit {
+			if suffix == "B" {
+				return fmt.Sprintf("%d B", bytes)
+			}
+			return fmt.Sprintf("%.1f %s", value, suffix)
+		}
+		value /= unit
+	}
+	return fmt.Sprintf("%.1f GiB", value)
 }
 
 func describeArea(area domain.BoundingBox) string {

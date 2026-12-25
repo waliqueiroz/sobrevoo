@@ -105,9 +105,10 @@ func rectangle(minLon, minLat, maxLon, maxLat float64) string {
 		minLon, minLat, maxLon, minLat, maxLon, maxLat, minLon, maxLat, minLon, minLat)
 }
 
-// geofabrikServer serves an index with three regions — Brazil, its
-// northeast (the smallest covering the test area) and its south (not
-// covering it) — and the extract of the northeast, with its checksum, and
+// geofabrikServer serves an index with four regions — Brazil, its
+// northeast (the smallest covering the test area), its southeast (beside
+// the northeast, overlapping it a little) and its south (covering neither)
+// — and the extract of the northeast, with its checksum, and
 // counts what was asked of it.
 type geofabrikServer struct {
 	*httptest.Server
@@ -128,12 +129,16 @@ type geofabrikServer struct {
 	// staleChecksums are checksums answered, one per request, before the
 	// right one: what the server published before a newer extract.
 	staleChecksums []string
+
+	// others are the extracts of the other regions, by id, served with
+	// their right checksums.
+	others map[string][]byte
 }
 
 func newGeofabrikServer(t *testing.T, extract []byte) *geofabrikServer {
 	t.Helper()
 	sum := md5.Sum(extract)
-	server := &geofabrikServer{extract: extract, checksum: hex.EncodeToString(sum[:]), requests: map[string]int{}}
+	server := &geofabrikServer{extract: extract, checksum: hex.EncodeToString(sum[:]), requests: map[string]int{}, others: map[string][]byte{}}
 	server.Server = httptest.NewServer(http.HandlerFunc(server.serve))
 	t.Cleanup(server.Close)
 	return server
@@ -146,7 +151,8 @@ func (s *geofabrikServer) index() string {
 	}
 	return `{"type":"FeatureCollection","features":[` +
 		region("brazil", "Brazil", "south-america", rectangle(-75, -35, -30, 6)) + "," +
-		region("nordeste", "Nordeste", "brazil", rectangle(-49, -19, -34, -1)) + "," +
+		region("nordeste", "Nordeste", "brazil", rectangle(-49, -14, -34, -1)) + "," +
+		region("sudeste", "Sudeste", "brazil", rectangle(-53, -25, -39, -13.9)) + "," +
 		region("sul", "Sul", "brazil", rectangle(-58, -34, -47, -22)) + "," +
 		`{"type":"Feature","properties":{"id":"antarctica","name":"Antarctica","urls":{}},"geometry":null}` +
 		`]}`
@@ -163,7 +169,21 @@ func (s *geofabrikServer) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/nordeste-latest.osm.pbf.md5" && len(s.staleChecksums) > 0 {
 		checksum, s.staleChecksums = s.staleChecksums[0], s.staleChecksums[1:]
 	}
+	other, isOther := s.others[strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".md5"), "-latest.osm.pbf")]
 	s.mu.Unlock()
+
+	if isOther {
+		if strings.HasSuffix(r.URL.Path, ".md5") {
+			sum := md5.Sum(other)
+			fmt.Fprintf(w, "%s  extract\n", hex.EncodeToString(sum[:]))
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(other)))
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(other)
+		}
+		return
+	}
 
 	switch r.URL.Path {
 	case "/index-v1.json":
@@ -497,7 +517,7 @@ func Test_Source_Download(t *testing.T) {
 	})
 }
 
-func Test_smallestCovering(t *testing.T) {
+func Test_smallestCover(t *testing.T) {
 	t.Run("should not take a region whose hole holds part of the area", func(t *testing.T) {
 		// given
 		holed := region{ID: "holed", Polygons: [][][][2]float64{{
@@ -507,11 +527,12 @@ func Test_smallestCovering(t *testing.T) {
 		whole := region{ID: "whole", Polygons: [][][][2]float64{{{{-60, -30}, {-20, -30}, {-20, 10}, {-60, 10}, {-60, -30}}}}}
 
 		// when
-		chosen, ok := smallestCovering([]region{holed, whole}, testArea)
+		chosen, ok := smallestCover([]region{holed, whole}, testArea)
 
 		// then
 		require.True(t, ok)
-		assert.Equal(t, "whole", chosen.ID)
+		require.Len(t, chosen, 1)
+		assert.Equal(t, "whole", chosen[0].ID)
 	})
 
 	t.Run("should break a tie between regions of the same size by their id", func(t *testing.T) {
@@ -519,10 +540,118 @@ func Test_smallestCovering(t *testing.T) {
 		outline := [][][][2]float64{{{{-50, -20}, {-30, -20}, {-30, 0}, {-50, 0}, {-50, -20}}}}
 
 		// when
-		chosen, ok := smallestCovering([]region{{ID: "b", Polygons: outline}, {ID: "a", Polygons: outline}}, testArea)
+		chosen, ok := smallestCover([]region{{ID: "b", Polygons: outline}, {ID: "a", Polygons: outline}}, testArea)
 
 		// then
 		require.True(t, ok)
-		assert.Equal(t, "a", chosen.ID)
+		require.Len(t, chosen, 1)
+		assert.Equal(t, "a", chosen[0].ID)
+	})
+
+	t.Run("should read an area across a border from the two neighbors, not from the country holding them", func(t *testing.T) {
+		// given
+		country := region{ID: "brazil", Polygons: square(-75, -35, -30, 6)}
+		northeast := region{ID: "nordeste", Parent: "brazil", Polygons: square(-49, -14, -34, -1)}
+		southeast := region{ID: "sudeste", Parent: "brazil", Polygons: square(-53, -25, -39, -13.9)}
+		border := domain.BoundingBox{MinLatitude: -14.3, MaxLatitude: -13.7, MinLongitude: -40, MaxLongitude: -39.5}
+
+		// when
+		chosen, ok := smallestCover([]region{country, southeast, northeast}, border)
+
+		// then
+		require.True(t, ok)
+		require.Len(t, chosen, 2)
+		assert.Equal(t, "nordeste", chosen[0].ID)
+		assert.Equal(t, "sudeste", chosen[1].ID)
+	})
+
+	t.Run("should read the country when no smaller regions cover the area together", func(t *testing.T) {
+		// given
+		country := region{ID: "brazil", Polygons: square(-75, -35, -30, 6)}
+		northeast := region{ID: "nordeste", Parent: "brazil", Polygons: square(-49, -14, -34, -1)}
+		southeast := region{ID: "sudeste", Parent: "brazil", Polygons: square(-53, -25, -39, -14.5)}
+		gap := domain.BoundingBox{MinLatitude: -14.6, MaxLatitude: -13.7, MinLongitude: -40, MaxLongitude: -39.5}
+
+		// when
+		chosen, ok := smallestCover([]region{country, southeast, northeast}, gap)
+
+		// then
+		require.True(t, ok)
+		require.Len(t, chosen, 1)
+		assert.Equal(t, "brazil", chosen[0].ID)
+	})
+}
+
+// square is a region outline that is one rectangle, as [longitude,
+// latitude].
+func square(minLon, minLat, maxLon, maxLat float64) [][][][2]float64 {
+	return [][][][2]float64{{{{minLon, minLat}, {maxLon, minLat}, {maxLon, maxLat}, {minLon, maxLat}, {minLon, minLat}}}}
+}
+
+func Test_Source_FeaturesAcrossABorder(t *testing.T) {
+	// borderArea crosses from the northeast (north of -14) into the
+	// southeast (south of -13.9).
+	borderArea := domain.BoundingBox{MinLatitude: -14.3, MaxLatitude: -13.7, MinLongitude: -40, MaxLongitude: -39.5}
+
+	t.Run("should read both neighbors and keep a road that both hold once, whole", func(t *testing.T) {
+		// given a road crossing the border, held whole by both extracts,
+		// a road only in each, and a place each
+		crossing := fixtureWay{ID: 100, Nodes: []int64{1, 2, 3}, Tags: map[string]string{"highway": "primary"}}
+		north := []fixtureNode{{ID: 1, Lat: -13.8, Lon: -39.8}, {ID: 2, Lat: -14.0, Lon: -39.8}, {ID: 3, Lat: -14.2, Lon: -39.8},
+			{ID: 4, Lat: -13.8, Lon: -39.7}, {ID: 5, Lat: -13.75, Lon: -39.7},
+			{ID: 20, Lat: -13.8, Lon: -39.6, Tags: map[string]string{"place": "town", "name": "Norte"}}}
+		south := []fixtureNode{{ID: 1, Lat: -13.8, Lon: -39.8}, {ID: 2, Lat: -14.0, Lon: -39.8}, {ID: 3, Lat: -14.2, Lon: -39.8},
+			{ID: 6, Lat: -14.2, Lon: -39.7}, {ID: 7, Lat: -14.25, Lon: -39.7},
+			{ID: 21, Lat: -14.2, Lon: -39.6, Tags: map[string]string{"place": "town", "name": "Sul"}}}
+		server := newGeofabrikServer(t, extractBytes(t, north,
+			[]fixtureWay{crossing, {ID: 101, Nodes: []int64{4, 5}, Tags: map[string]string{"highway": "track"}}}, nil))
+		server.others["sudeste"] = extractBytes(t, south,
+			[]fixtureWay{crossing, {ID: 102, Nodes: []int64{6, 7}, Tags: map[string]string{"highway": "residential"}}}, nil)
+		source := sourceFor(t, server)
+		var regionDetails []string
+
+		// when
+		features, err := source.Features(context.Background(), borderArea, func(progress domain.GeoDataBuildProgress) {
+			if progress.Stage == domain.BuildStageFindingMapRegion && progress.Detail != "" && !progress.HasTransfer {
+				regionDetails = append(regionDetails, progress.Detail)
+			}
+		})
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, []domain.VectorFeature{
+			{Kind: domain.FeatureKindRoad, Class: "primary", Points: []domain.Coordinate{
+				coordinate(-13.8, -39.8), coordinate(-14.0, -39.8), coordinate(-14.2, -39.8)}},
+			{Kind: domain.FeatureKindRoad, Class: "track", Points: []domain.Coordinate{coordinate(-13.8, -39.7), coordinate(-13.75, -39.7)}},
+			{Kind: domain.FeatureKindRoad, Class: "residential", Points: []domain.Coordinate{coordinate(-14.2, -39.7), coordinate(-14.25, -39.7)}},
+			{Kind: domain.FeatureKindPlace, Class: "town", Name: "Norte", Points: []domain.Coordinate{coordinate(-13.8, -39.6)}},
+			{Kind: domain.FeatureKindPlace, Class: "town", Name: "Sul", Points: []domain.Coordinate{coordinate(-14.2, -39.6)}},
+		}, rounded(features))
+		assert.Equal(t, []string{"Nordeste (nordeste) + Sudeste (sudeste)"}, regionDetails)
+		assert.Zero(t, server.asked("/brazil-latest.osm.pbf"))
+	})
+
+	t.Run("should say how big a whole country's extract is before downloading it", func(t *testing.T) {
+		// given an area west of every region of Brazil
+		server := newGeofabrikServer(t, testExtract(t))
+		country := extractBytes(t, nil, nil, nil)
+		server.others["brazil"] = country
+		source := sourceFor(t, server)
+		west := domain.BoundingBox{MinLatitude: -20, MaxLatitude: -19.5, MinLongitude: -70, MaxLongitude: -69.5}
+		var details []string
+
+		// when
+		_, err := source.Features(context.Background(), west, func(progress domain.GeoDataBuildProgress) {
+			if progress.Stage == domain.BuildStageFindingMapRegion && progress.Detail != "" && !progress.HasTransfer {
+				details = append(details, progress.Detail)
+			}
+		})
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"Brazil (brazil)",
+			fmt.Sprintf("no smaller regions cover the area, so the extract of all of Brazil is downloaded: %d B", len(country)),
+		}, details)
 	})
 }

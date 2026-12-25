@@ -1034,7 +1034,13 @@ root), como os demais padrões da CLI.
 `VectorSource`: baixa (e guarda por 7 dias) o índice `index-v1.json` da
 Geofabrik, escolhe a menor região (área do contorno, buracos descontados;
 empate pelo id) que cobre a área — pontos ao longo das bordas dentro do
-contorno e nenhum vértice do contorno dentro da área —, baixa o recorte
+contorno e nenhum vértice do contorno dentro da área — ou, quando um
+conjunto de até três regiões vizinhas (entre as 12 menores que tocam a
+área) cobre uma grade de 17×17 pontos com menos contorno somado, esse
+conjunto (uma divisa Bahia–Minas lê Nordeste e Sudeste, não o Brasil);
+antes de baixar um país ou continente inteiro, o progresso avisa o tamanho
+(HEAD). Cada recorte é lido para o mesmo coletor, que guarda cada via,
+relação e lugar uma vez e só monta as feições no fim. Baixa o recorte
 para `~/.sobrevoo/cache/geofabrik/<id>.osm.pbf` via `.part` (retomado com
 `Range`, conferido com o `.md5` da Geofabrik — pedido de novo antes de
 recusar, porque a Geofabrik publica um recorte novo por dia —, recomeçado

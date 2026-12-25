@@ -133,8 +133,11 @@ fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
 sozinho a menor região que cobre a área, baixa o recorte uma vez, com o
 progresso do download na tela, e filtra a área localmente. No Brasil, a
 menor divisão é a região: o Nordeste inteiro tem uns 450 MB. Um trajeto
-que cruza a divisa entre duas regiões (Bahia e Minas, por exemplo) não cabe
-em nenhuma, e o recorte passa a ser o do Brasil inteiro, uns 2,1 GB. As
+que cruza a divisa entre duas regiões (Bahia e Minas, por exemplo) baixa as
+duas vizinhas, Nordeste e Sudeste, e junta o que cada uma tem, sem repetir
+o que está nas duas. O país inteiro (o Brasil tem uns 2,1 GB) só é baixado
+quando nenhuma combinação de até três regiões menores cobre a área, e o
+build avisa o tamanho antes de começar o download. As
 construções seguintes na mesma região reaproveitam o recorte do cache por
 30 dias, sem rede para as ruas, mas leem o arquivo inteiro de novo a cada
 build; `sobrevoo cache list` mostra o que está guardado e

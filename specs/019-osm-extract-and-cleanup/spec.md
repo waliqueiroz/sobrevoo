@@ -48,7 +48,7 @@ Durante o download e a leitura do recorte, o CLI mostra tamanho, quanto já foi,
 - Recorte em cache corrompido: erro 61, sugerindo `cache clear --confirm`.
 - Vias que saem da área e voltam: desenhadas em trechos, sem linha falsa ligando as pontas.
 - Dois registros apontando para o mesmo arquivo: `remove` de um mantém o arquivo; `clear --delete-files` apaga uma vez.
-- Área que cruza a divisa de duas sub-regiões (Bahia e Minas): nenhuma cobre, e o recorte é o do país inteiro (o Brasil tem uns 2,1 GB).
+- Área que cruza a divisa de duas sub-regiões (Bahia e Minas): o build lê as duas vizinhas (Nordeste e Sudeste) e junta as feições, cada via, relação e lugar uma vez só. O país inteiro só quando nenhum conjunto de até três regiões menores cobre a área, com o tamanho do recorte avisado antes do download.
 - Download que para de receber dados por 60 s: erro 61, com o `.part` guardado para o build seguinte retomar.
 - A Geofabrik publica um recorte novo durante o download: o MD5 é pedido de novo antes de recusar.
 - Sem trava de cache: dois builds na mesma região ao mesmo tempo, ou um `cache clear` durante um build, podem disputar o mesmo arquivo — o mesmo nível de proteção do registro.
@@ -56,7 +56,7 @@ Durante o download e a leitura do recorte, o CLI mostra tamanho, quanto já foi,
 ## Requisitos
 
 - **FR-001**: As feições do OpenStreetMap do `build` MUST vir de um recorte `.osm.pbf` da Geofabrik, filtrado localmente; o Overpass deixa de ser usado.
-- **FR-002**: A região MUST ser escolhida automaticamente pelo índice da Geofabrik: a de menor contorno que cobre a área inteira.
+- **FR-002**: As regiões MUST ser escolhidas automaticamente pelo índice da Geofabrik: o conjunto de menor contorno somado que cobre a área inteira — em geral uma região só, duas vizinhas numa divisa —, e o recorte de um país ou continente inteiro só quando nenhum conjunto menor cobre, avisando o tamanho antes de baixar.
 - **FR-003**: O recorte MUST ficar em `~/.sobrevoo/cache/geofabrik/`, ser publicado inteiro ou não ser publicado (temporário `.part` renomeado), ser retomado depois de uma interrupção, ser conferido pelo MD5 da Geofabrik quando houver e ser reaproveitado por 30 dias.
 - **FR-004**: O CLI MUST mostrar, como etapas próprias, a escolha da região, o download e a leitura do recorte, com tamanho, progresso, velocidade e tempo restante; num terminal, uma linha reescrita; num log, uma linha a cada décimo.
 - **FR-005**: `cache list` MUST listar o que o cache guarda e o tamanho de cada coisa; `cache clear` MUST exigir `--confirm` (sem ele, `ErrCacheClearNotConfirmed`, código 66) e nunca tocar no registro nem em arquivos registrados.
@@ -66,7 +66,6 @@ Durante o download e a leitura do recorte, o CLI mostra tamanho, quanto já foi,
 ## Dívidas conhecidas
 
 - Cada build lê o recorte inteiro (centenas de MB) de novo; um cache das feições filtradas por área evitaria isso.
-- Um aviso quando a região escolhida é um país ou um continente ainda não existe; o progresso só mostra o nome da região.
 
 ## Fora de escopo
 

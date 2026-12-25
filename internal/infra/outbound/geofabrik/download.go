@@ -22,7 +22,7 @@ import (
 // read. When a stale copy is there and downloading a new one fails, the
 // stale copy serves, and the detail says so.
 func (s Source) extract(ctx context.Context, chosen region, progress func(domain.GeoDataBuildProgress)) (string, string, error) {
-	path := filepath.Join(s.directory, extractFileName(chosen.ID))
+	path := s.extractPath(chosen)
 	info, statErr := os.Stat(path)
 	if statErr == nil && time.Since(info.ModTime()) < s.extractMaxAge {
 		return path, fmt.Sprintf("%s, cached on %s", chosen.Name, info.ModTime().Format("2006-01-02")), nil
@@ -38,6 +38,36 @@ func (s Source) extract(ctx context.Context, chosen region, progress func(domain
 		return path, fmt.Sprintf("%s, cached on %s (a newer one could not be downloaded)", chosen.Name, info.ModTime().Format("2006-01-02")), nil
 	}
 	return path, chosen.Name, nil
+}
+
+// extractPath is where the extract of chosen is cached.
+func (s Source) extractPath(chosen region) string {
+	return filepath.Join(s.directory, extractFileName(chosen.ID))
+}
+
+// isFresh says whether a copy of the extract of chosen young enough to
+// use is in the cache.
+func (s Source) isFresh(chosen region) bool {
+	info, err := os.Stat(s.extractPath(chosen))
+	return err == nil && time.Since(info.ModTime()) < s.extractMaxAge
+}
+
+// size is the size of the file at address, as the server tells it.
+func (s Source) size(ctx context.Context, address string) (int64, bool) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, address, nil)
+	if err != nil {
+		return 0, false
+	}
+	request.Header.Set("User-Agent", userAgent)
+	response, err := s.client.Do(request)
+	if err != nil {
+		return 0, false
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.ContentLength <= 0 {
+		return 0, false
+	}
+	return response.ContentLength, true
 }
 
 // extractFileName is the name the extract of the region with id is cached

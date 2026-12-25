@@ -9,4 +9,5 @@
 - [X] T007 Adapters `cachedir` e `fileremover`, com testes; `overpass` removido
 - [X] T008 CLI: `cache list`/`cache clear`, `--delete-files`, progresso de transferência no `geodata build` (terminal e log), código 66; testes
 - [X] T009 Composition root, README e CLAUDE.md
+- [X] T011 Divisa entre regiões: ler o menor conjunto de regiões vizinhas que cobre a área, juntando as feições sem repetir, e avisar o tamanho antes de baixar um país inteiro; testes
 - [ ] T010 Quickstart ao vivo com a Geofabrik (ver o PR)
