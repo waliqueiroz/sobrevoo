@@ -48,7 +48,7 @@ func Test_GeoDataClearCommand_Execute(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
-		mockedService.EXPECT().Clear(false).Return(3, domain.ErrRegistryClearNotConfirmed)
+		mockedService.EXPECT().Clear(false, false).Return(nil, domain.ErrRegistryClearNotConfirmed)
 
 		// when
 		_, err := executeGeoDataClearCommand(t, mockedService)
@@ -62,7 +62,7 @@ func Test_GeoDataClearCommand_Execute(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
-		mockedService.EXPECT().Clear(true).Return(3, nil)
+		mockedService.EXPECT().Clear(true, false).Return(make([]domain.SourceRemoval, 3), nil)
 
 		// when
 		stdout, err := executeGeoDataClearCommand(t, mockedService, "--confirm")
@@ -77,7 +77,7 @@ func Test_GeoDataClearCommand_Execute(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
-		mockedService.EXPECT().Clear(true).Return(0, nil)
+		mockedService.EXPECT().Clear(true, false).Return(nil, nil)
 
 		// when
 		stdout, err := executeGeoDataClearCommand(t, mockedService, "--confirm")
@@ -85,5 +85,24 @@ func Test_GeoDataClearCommand_Execute(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Contains(t, stdout, "0 entries removed")
+	})
+
+	t.Run("should say which files were deleted and which were kept, and why, with --delete-files", func(t *testing.T) {
+		// given
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().Clear(true, true).Return([]domain.SourceRemoval{
+			{Source: domain.GeoDataSource{Name: "itaquara", Path: "/home/wali/.sobrevoo/data/itaquara.mbtiles"}, FileDeleted: true},
+			{Source: domain.GeoDataSource{Name: "meu-mapa", Path: "/home/wali/mapas/meu.mbtiles"}, FileKept: domain.FileKeptOutsideDataDirectory},
+		}, nil)
+
+		// when
+		stdout, err := executeGeoDataClearCommand(t, mockedService, "--confirm", "--delete-files")
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "Cleared the registry: 2 entries removed.\n"+
+			"Deleted /home/wali/.sobrevoo/data/itaquara.mbtiles\n"+
+			"Kept /home/wali/mapas/meu.mbtiles (\"meu-mapa\"): it is outside the data directory, so it is not the tool's to delete\n", stdout)
 	})
 }
