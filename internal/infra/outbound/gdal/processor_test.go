@@ -515,6 +515,31 @@ func Test_Processor_CropElevation(t *testing.T) {
 		assert.InDelta(t, 461, (north-south)/elevationResolutionDegrees, 1e-6)
 	})
 
+	t.Run("should grow the extent to whole cells in the northern and eastern hemispheres too", func(t *testing.T) {
+		// given the live build's area mirrored across the equator and the
+		// prime meridian
+		processor, log := fakeGDAL(t)
+		bucket, _ := demBucket(t, "N13_00_E039_00")
+		processor.demBase = bucket.URL
+		area := domain.BoundingBox{MinLatitude: 13.396101, MaxLatitude: 13.523899, MinLongitude: 39.864579, MaxLongitude: 39.995421}
+
+		// when
+		err := processor.CropElevation(context.Background(), area, filepath.Join(t.TempDir(), "elevation.tif"))
+
+		// then
+		require.NoError(t, err)
+		recorded := calls(t, log)
+		require.Len(t, recorded, 1)
+		extent := extentArgument(t, recorded[0])
+		west, south, east, north := extent[0], extent[1], extent[2], extent[3]
+		assert.Equal(t, area.MinLongitude, west)
+		assert.Equal(t, area.MaxLatitude, north)
+		assert.GreaterOrEqual(t, east, area.MaxLongitude)
+		assert.LessOrEqual(t, south, area.MinLatitude)
+		assert.InDelta(t, 472, (east-west)/elevationResolutionDegrees, 1e-6)
+		assert.InDelta(t, 461, (north-south)/elevationResolutionDegrees, 1e-6)
+	})
+
 	t.Run("should name the tiles of the northern and eastern hemispheres", func(t *testing.T) {
 		// given
 		processor, _ := fakeGDAL(t)

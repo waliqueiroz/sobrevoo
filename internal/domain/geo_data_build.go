@@ -209,6 +209,31 @@ func (r GeoDataBuildRequest) ElevationName() string {
 	return r.Name + "-elevation"
 }
 
+// SurroundingsName is the registry name of the built surroundings map: the
+// coarser base map of everything the default flight sees beyond the
+// detail area, for the opening and closing frames. Inside the detail area
+// the base map under BaseMapName wins (SelectSource prefers the smaller
+// source), so the flight near the track reads the same detail as before.
+func (r GeoDataBuildRequest) SurroundingsName() string {
+	return r.Name + "-surroundings"
+}
+
+// EnsureSurroundingsNameFree refuses, unless the request forces it, a
+// build whose surroundings map would take a name already registered, with
+// ErrDataSourceNameAlreadyUsed, the same refusal EnsureNoConflicts gives
+// for the other names. Only a build that makes a surroundings map asks.
+func (r GeoDataBuildRequest) EnsureSurroundingsNameFree(registered []GeoDataSource) error {
+	if r.Force {
+		return nil
+	}
+	for _, source := range registered {
+		if source.Name == r.SurroundingsName() {
+			return fmt.Errorf("%w: %q is already registered; choose another name or re-run with --force to replace it", ErrDataSourceNameAlreadyUsed, source.Name)
+		}
+	}
+	return nil
+}
+
 // maxBuildAreaSquareKilometers is the largest area one build makes data
 // for. The area is not only the track grown by the margin but also
 // everything the camera of "fly" sees with its default settings
@@ -338,6 +363,26 @@ func (r GeoDataBuildRequest) BaseMapOrigin(scenes []SatelliteScene) string {
 	}
 }
 
+// SurroundingsAttribution is the credit line of the surroundings map: the
+// satellite scenes, or for the map style the elevation the relief is
+// shaded from. No map features are drawn on it, so OpenStreetMap is not
+// credited there.
+func (r GeoDataBuildRequest) SurroundingsAttribution(scenes []SatelliteScene) string {
+	if r.Style == BuildStyleMap || len(scenes) == 0 {
+		return elevationAttribution
+	}
+	return "Contains modified Copernicus Sentinel data " + sceneYears(scenes)
+}
+
+// SurroundingsOrigin is the provenance recorded on the registered
+// surroundings map.
+func (r GeoDataBuildRequest) SurroundingsOrigin(scenes []SatelliteScene) string {
+	if r.Style == BuildStyleMap {
+		return "built by geodata build: Copernicus DEM GLO-30 hillshade (map surroundings)"
+	}
+	return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " (" + string(r.Style) + " surroundings)"
+}
+
 // ElevationOrigin is the provenance recorded on the registered elevation.
 func (r GeoDataBuildRequest) ElevationOrigin() string {
 	return "built by geodata build: " + elevationAttribution
@@ -347,13 +392,41 @@ func (r GeoDataBuildRequest) ElevationOrigin() string {
 const elevationAttribution = "Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus"
 
 // sceneList names the scenes with their dates: "S2A_... 2026-11-30", or two
-// of them separated by a comma when the imagery is a mosaic.
+// of them separated by a comma. A mosaic of more scenes is summed up
+// instead, "mosaic of 9 scenes, 2026-06-21 to 2026-10-16", so the origin
+// "geodata list" shows stays one readable line.
 func sceneList(scenes []SatelliteScene) string {
+	if len(scenes) > 2 {
+		first, last := sceneDates(scenes)
+		return fmt.Sprintf("mosaic of %d scenes, %s to %s", len(scenes), first.Format("2006-01-02"), last.Format("2006-01-02"))
+	}
 	named := make([]string, len(scenes))
 	for i, scene := range scenes {
 		named[i] = scene.ID + " " + scene.Date.Format("2006-01-02")
 	}
 	return strings.Join(named, ", ")
+}
+
+// SceneListing is how progress names the imagery being warped: the one
+// scene, or the scenes as sceneList sums them up.
+func SceneListing(scenes []SatelliteScene) string {
+	if len(scenes) == 1 {
+		return scenes[0].ID
+	}
+	return sceneList(scenes)
+}
+
+// sceneDates is the earliest and the latest date of the scenes.
+func sceneDates(scenes []SatelliteScene) (first, last time.Time) {
+	for i, scene := range scenes {
+		if i == 0 || scene.Date.Before(first) {
+			first = scene.Date
+		}
+		if i == 0 || scene.Date.After(last) {
+			last = scene.Date
+		}
+	}
+	return first, last
 }
 
 // sceneYears is the distinct years of the scenes, in order: "2026", or
@@ -815,6 +888,7 @@ const (
 	BuildStageComposingBaseMap        BuildStage = "composing the base map"
 	BuildStageCroppingElevation       BuildStage = "cropping the elevation"
 	BuildStageRegistering             BuildStage = "registering"
+	BuildStagePlanningArea            BuildStage = "planning the area"
 )
 
 // GeoDataBuildProgress says which step of a build is starting, with a detail
@@ -834,10 +908,22 @@ type GeoDataBuildSummary struct {
 	Area  BoundingBox
 	Style BuildStyle
 
+	// DetailArea is the track grown by the margin: where the base map
+	// under the request's name is built, at the detail of before, and
+	// where the map features are drawn. Area holds it and everything the
+	// default flight sees.
+	DetailArea BoundingBox
+
 	Scenes []SatelliteScene
 
 	BaseMap    GeoDataSource
 	HasBaseMap bool
+
+	// The surroundings map, built when Area reaches beyond DetailArea, and
+	// the scenes its imagery came from.
+	SurroundingsScenes []SatelliteScene
+	Surroundings       GeoDataSource
+	HasSurroundings    bool
 
 	Elevation    GeoDataSource
 	HasElevation bool
@@ -845,17 +931,34 @@ type GeoDataBuildSummary struct {
 	Warnings []string
 }
 
-// BuildWarnings is what is worth warning about in a finished build: a scene
-// cloudier than a tenth of its area, and map features so sparse the area is
-// probably barely mapped. The satellite style draws no features, so it is
-// never warned about them.
-func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorFeature) []string {
-	var warnings []string
-	for _, scene := range scenes {
-		if scene.CloudCoverPercent > 10 {
-			warnings = append(warnings, fmt.Sprintf("scene %s has %.1f%% cloud cover", scene.ID, scene.CloudCoverPercent))
-		}
+// mosaicDateSpreadWarning is how far apart the earliest and the latest
+// scene of a mosaic may be before a warning says that seams between
+// seasons may show.
+const mosaicDateSpreadWarning = 90 * 24 * time.Hour
+
+// Registered is the names of what the build registered, in the order it
+// did: on a failure part way through, what stays registered.
+func (s GeoDataBuildSummary) Registered() []string {
+	var names []string
+	if s.HasElevation {
+		names = append(names, fmt.Sprintf("%q", s.Elevation.Name))
 	}
+	if s.HasBaseMap {
+		names = append(names, fmt.Sprintf("%q", s.BaseMap.Name))
+	}
+	if s.HasSurroundings {
+		names = append(names, fmt.Sprintf("%q", s.Surroundings.Name))
+	}
+	return names
+}
+
+// BuildWarnings is what is worth warning about in a finished build: a scene
+// cloudier than a tenth of its area (several of them in one warning), a
+// mosaic whose scenes are months apart, so seams between seasons may show,
+// and map features so sparse the area is probably barely mapped. The
+// satellite style draws no features, so it is never warned about them.
+func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorFeature) []string {
+	warnings := SceneWarnings(scenes)
 	if style != BuildStyleSatellite {
 		roads := 0
 		for _, feature := range features {
@@ -865,6 +968,36 @@ func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorF
 		}
 		if roads < 20 {
 			warnings = append(warnings, fmt.Sprintf("only %d roads found in the area; OpenStreetMap coverage there may be sparse", roads))
+		}
+	}
+	return warnings
+}
+
+// SceneWarnings is what BuildWarnings says about the scenes alone.
+func SceneWarnings(scenes []SatelliteScene) []string {
+	var warnings []string
+	var cloudy []SatelliteScene
+	for _, scene := range scenes {
+		if scene.CloudCoverPercent > 10 {
+			cloudy = append(cloudy, scene)
+		}
+	}
+	switch len(cloudy) {
+	case 0:
+	case 1:
+		warnings = append(warnings, fmt.Sprintf("scene %s has %.1f%% cloud cover", cloudy[0].ID, cloudy[0].CloudCoverPercent))
+	default:
+		cloudiest := 0.0
+		for _, scene := range cloudy {
+			cloudiest = max(cloudiest, scene.CloudCoverPercent)
+		}
+		warnings = append(warnings, fmt.Sprintf("%d of the %d scenes have more than 10%% cloud cover, up to %.1f%%", len(cloudy), len(scenes), cloudiest))
+	}
+	if len(scenes) > 1 {
+		first, last := sceneDates(scenes)
+		if last.Sub(first) > mosaicDateSpreadWarning {
+			warnings = append(warnings, fmt.Sprintf("the mosaic mixes scenes from %s to %s; seams between seasons may show",
+				first.Format("2006-01-02"), last.Format("2006-01-02")))
 		}
 	}
 	return warnings

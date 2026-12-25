@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/waliqueiroz/sobrevoo/internal/domain"
 )
@@ -82,46 +83,43 @@ type geoDataService struct {
 
 	elevationReader domain.ElevationReader
 
-	// the build ports, and where built files are kept
-	sceneCatalog    domain.SceneCatalog
-	vectorSource    domain.VectorSource
-	rasterProcessor domain.RasterProcessor
-	baseMapComposer domain.BaseMapComposer
-	workspace       domain.Workspace
-	dataDirectory   string
+	// build is what Build needs beyond the registry: see
+	// GeoDataBuildDependencies
+	build GeoDataBuildDependencies
+}
 
-	// what a build reads to cover the area "fly" sees with its defaults:
-	// the camera planner, the default plan parameters of "fly" and the
-	// slice tuning that turns a plan into the area it needs
-	cameraPlanService CameraPlanService
-	defaultPlan       domain.PlanParameters
-	sliceTuning       domain.SliceTuning
+// GeoDataBuildDependencies is what GeoDataService.Build needs beyond the
+// registry: where scenes and map features come from, the external raster
+// tool, the base map composer, a temporary workspace for intermediate
+// images, the directory built files are written to, and — to cover what a
+// flight with the default settings of "fly" sees — the camera planner, the
+// default plan parameters of "fly" and the slice tuning that turns a plan
+// into the area it needs. A GeoDataService that never builds can be given
+// the zero value.
+type GeoDataBuildDependencies struct {
+	SceneCatalog    domain.SceneCatalog
+	VectorSource    domain.VectorSource
+	RasterProcessor domain.RasterProcessor
+	BaseMapComposer domain.BaseMapComposer
+	Workspace       domain.Workspace
+	DataDirectory   string
+
+	CameraPlanService CameraPlanService
+	DefaultPlan       domain.PlanParameters
+	SliceTuning       domain.SliceTuning
 }
 
 // NewGeoDataService creates a GeoDataService backed by the given ports and
 // by the TrackService that provides the cleaned track for coverage checks.
-// The ElevationReader reads the elevation of a coordinate. The remaining
-// ports and the data directory serve Build: where scenes and map features
-// come from, the external raster tool, the base map composer, a temporary
-// workspace for intermediate images, and the directory built files are
-// written to. The camera plan service, with the default plan parameters of
-// "fly" and the slice tuning, says what a flight with those defaults sees,
-// so the build covers it too.
+// The ElevationReader reads the elevation of a coordinate, and build holds
+// what Build needs.
 func NewGeoDataService(
 	repository domain.GeoDataRepository,
 	inspector domain.GeoDataInspector,
 	fileChecker domain.FileChecker,
 	trackService TrackService,
 	elevationReader domain.ElevationReader,
-	sceneCatalog domain.SceneCatalog,
-	vectorSource domain.VectorSource,
-	rasterProcessor domain.RasterProcessor,
-	baseMapComposer domain.BaseMapComposer,
-	workspace domain.Workspace,
-	dataDirectory string,
-	cameraPlanService CameraPlanService,
-	defaultPlan domain.PlanParameters,
-	sliceTuning domain.SliceTuning,
+	build GeoDataBuildDependencies,
 ) GeoDataService {
 	return &geoDataService{
 		repository:   repository,
@@ -131,16 +129,7 @@ func NewGeoDataService(
 
 		elevationReader: elevationReader,
 
-		sceneCatalog:    sceneCatalog,
-		vectorSource:    vectorSource,
-		rasterProcessor: rasterProcessor,
-		baseMapComposer: baseMapComposer,
-		workspace:       workspace,
-		dataDirectory:   dataDirectory,
-
-		cameraPlanService: cameraPlanService,
-		defaultPlan:       defaultPlan,
-		sliceTuning:       sliceTuning,
+		build: build,
 	}
 }
 
@@ -302,7 +291,13 @@ func partitionAvailableSources(fileChecker domain.FileChecker, sources []domain.
 	return baseMaps, elevations
 }
 
+// maxBuildTrackBytes bounds how much of a track file Build reads into
+// memory: far more than any GPS track, so only a file that is not one is
+// refused.
+const maxBuildTrackBytes = 256 << 20
+
 func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request domain.GeoDataBuildRequest, progress func(domain.GeoDataBuildProgress)) (domain.GeoDataBuildSummary, error) {
+	b := s.build
 	summary := domain.GeoDataBuildSummary{Style: request.Style}
 	report := func(stage domain.BuildStage, detail string) {
 		if progress != nil {
@@ -310,12 +305,12 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 		}
 	}
 	// fail is every way out with an error: an interruption is named as one,
-	// and a build that already registered its elevation says that the
-	// elevation stays, since each file is registered as it finishes.
+	// and a build that already registered some of its files says which stay
+	// registered, since each file is registered as it finishes.
 	fail := func(err error) (domain.GeoDataBuildSummary, error) {
 		err = buildInterruption(ctx, err)
-		if summary.HasElevation && !summary.HasBaseMap {
-			err = fmt.Errorf("%w (the elevation %q was already built and stays registered)", err, summary.Elevation.Name)
+		if stays := summary.Registered(); len(stays) > 0 {
+			err = fmt.Errorf("%w (already built and still registered: %s)", err, strings.Join(stays, ", "))
 		}
 		return summary, err
 	}
@@ -324,23 +319,28 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	// is even read — so a build that cannot run refuses early, without
 	// downloading anything.
 	report(domain.BuildStageChecking, "")
-	tool, err := s.rasterProcessor.Probe(ctx)
+	tool, err := b.RasterProcessor.Probe(ctx)
 	if err != nil {
 		return fail(err)
 	}
 	report(domain.BuildStageChecking, tool.String())
 
 	// The track is read twice — once cleaned, once planned — so it is read
-	// into memory once.
-	track, err := io.ReadAll(reader)
+	// into memory once, up to a bound no GPS track comes near.
+	track, err := io.ReadAll(io.LimitReader(reader, maxBuildTrackBytes+1))
 	if err != nil {
 		return fail(err)
+	}
+	if len(track) > maxBuildTrackBytes {
+		return fail(fmt.Errorf("%w: the track file is larger than %d MiB, which is not a GPS track", domain.ErrInvalidBuildRequest, maxBuildTrackBytes>>20))
 	}
 
 	// The detail area is the cleaned track's bounding box, grown by the
 	// margin: cleaned, not simplified, for the same reason coverage checks
 	// use the cleaned route — the data must cover where the track really
-	// goes. It is where the map features are drawn.
+	// goes. The base map under the request's name is built for it alone,
+	// at the detail of a canvas that size, and the map features are drawn
+	// on it.
 	cleaned, err := s.trackService.Clean(bytes.NewReader(track))
 	if err != nil {
 		return fail(err)
@@ -350,22 +350,27 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 		return fail(err)
 	}
 
-	// The area built is the detail area together with everything a flight
+	// The whole area is the detail area together with everything a flight
 	// with the default settings of "fly" sees — the opening and closing
 	// frames show the whole track from afar — so that flight needs no
-	// second build.
-	plan, err := s.cameraPlanService.Generate(bytes.NewReader(track), s.defaultPlan, nil)
+	// second build. The elevation covers all of it, and a coarser
+	// surroundings map covers what lies beyond the detail area, so the
+	// detail near the track is never traded for the size of the area.
+	plan, err := b.CameraPlanService.Generate(bytes.NewReader(track), b.DefaultPlan, nil)
 	if err != nil {
 		return fail(err)
 	}
-	area, err := domain.BuildArea(detail, plan.AreaOfInterest(s.sliceTuning))
+	area, err := domain.BuildArea(detail, plan.AreaOfInterest(b.SliceTuning))
 	if err != nil {
 		return fail(err)
 	}
 	if err := request.EnsureAreaWithinLimit(area); err != nil {
 		return fail(err)
 	}
-	summary.Area = area
+	summary.Area, summary.DetailArea = area, detail
+	width, height := area.Extent()
+	report(domain.BuildStagePlanningArea, fmt.Sprintf("about %.0f km² (%.0f by %.0f km)", width*height, width, height))
+	surroundings := request.Target.IncludesBaseMap() && area != detail
 
 	registered, err := s.repository.List()
 	if err != nil {
@@ -375,13 +380,19 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	if err := request.EnsureNoConflicts(area, registered, append(baseMaps, elevations...)); err != nil {
 		return fail(err)
 	}
+	if surroundings {
+		if err := request.EnsureSurroundingsNameFree(registered); err != nil {
+			return fail(err)
+		}
+	}
 
 	// A destination file already on disk — left behind by an earlier build
 	// whose registry entry was removed, say — is refused too, before
 	// anything is downloaded: without --force, no file is overwritten in
 	// silence.
-	elevationPath := filepath.Join(s.dataDirectory, request.ElevationName()+".tif")
-	baseMapPath := filepath.Join(s.dataDirectory, request.BaseMapName()+".mbtiles")
+	elevationPath := filepath.Join(b.DataDirectory, request.ElevationName()+".tif")
+	baseMapPath := filepath.Join(b.DataDirectory, request.BaseMapName()+".mbtiles")
+	surroundingsPath := filepath.Join(b.DataDirectory, request.SurroundingsName()+".mbtiles")
 	var existing []string
 	if request.Target.IncludesElevation() && s.fileChecker.Exists(elevationPath) {
 		existing = append(existing, elevationPath)
@@ -389,11 +400,14 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	if request.Target.IncludesBaseMap() && s.fileChecker.Exists(baseMapPath) {
 		existing = append(existing, baseMapPath)
 	}
+	if surroundings && s.fileChecker.Exists(surroundingsPath) {
+		existing = append(existing, surroundingsPath)
+	}
 	if err := request.EnsureDestinationsFree(existing); err != nil {
 		return fail(err)
 	}
 
-	if err := s.workspace.EnsureDirectory(s.dataDirectory); err != nil {
+	if err := b.Workspace.EnsureDirectory(b.DataDirectory); err != nil {
 		return fail(err)
 	}
 
@@ -401,7 +415,7 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	// its relief from it.
 	if request.Target.IncludesElevation() {
 		report(domain.BuildStageCroppingElevation, "")
-		if err := s.rasterProcessor.CropElevation(ctx, area, elevationPath); err != nil {
+		if err := b.RasterProcessor.CropElevation(ctx, area, elevationPath); err != nil {
 			return fail(err)
 		}
 		report(domain.BuildStageRegistering, request.ElevationName())
@@ -419,88 +433,196 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 		return fail(err)
 	}
 
-	// The base image: satellite imagery, except in the map style, which
-	// shades the relief instead — cropping a temporary elevation for the
-	// shading when this build did not make one to keep.
-	var scenes []domain.SatelliteScene
-	if request.Style != domain.BuildStyleMap {
-		report(domain.BuildStageSearchingForScene, "")
-		found, err := s.sceneCatalog.FindScenes(ctx, area, request.MaxCloudPercent)
-		if err != nil {
-			return fail(err)
+	// One temporary directory holds the intermediate images of both base
+	// maps, made only when the first of them is needed.
+	var temporary string
+	var removeTemporary func() error
+	defer func() {
+		if removeTemporary != nil {
+			_ = removeTemporary()
 		}
-		scenes = domain.SelectScenes(found, area)
-		if scenes == nil {
-			return fail(fmt.Errorf("%w: no scene with at most %g%% cloud cover covers the area; try a larger --max-cloud", domain.ErrNoSceneFound, request.MaxCloudPercent))
-		}
-		summary.Scenes = scenes
-	}
-
-	var features []domain.VectorFeature
-	if request.Style != domain.BuildStyleSatellite {
-		report(domain.BuildStageDownloadingMapFeatures, "")
-		// Only around the track: from as far as the camera is when it sees
-		// the rest of the area, the roads would not show, and asking for
-		// all of them could be more than the map service answers.
-		features, err = s.vectorSource.Features(ctx, detail)
-		if err != nil {
-			return fail(err)
-		}
-	}
-
-	temporary, remove, err := s.workspace.NewTemporary()
-	if err != nil {
-		return fail(err)
-	}
-	defer func() { _ = remove() }()
-
-	baseImage := filepath.Join(temporary, "base.png")
-	switch request.Style {
-	case domain.BuildStyleMap:
-		if !summary.HasElevation {
-			elevationPath = filepath.Join(temporary, "elevation.tif")
-			report(domain.BuildStageCroppingElevation, "")
-			if err := s.rasterProcessor.CropElevation(ctx, area, elevationPath); err != nil {
-				return fail(err)
+	}()
+	temporaryFile := func(name string) (string, error) {
+		if temporary == "" {
+			directory, remove, err := b.Workspace.NewTemporary()
+			if err != nil {
+				return "", err
 			}
+			temporary, removeTemporary = directory, remove
 		}
-		report(domain.BuildStageComposingBaseMap, "")
-		if err := s.rasterProcessor.Hillshade(ctx, elevationPath, area, baseImage); err != nil {
-			return fail(err)
-		}
-	default:
-		report(domain.BuildStageWarpingSatelliteImagery, scenes[0].ID)
-		if err := s.rasterProcessor.WarpImagery(ctx, scenes, area, baseImage); err != nil {
-			return fail(err)
-		}
+		return filepath.Join(temporary, name), nil
 	}
 
-	if request.Style != domain.BuildStyleMap {
-		report(domain.BuildStageComposingBaseMap, "")
+	// The map style shades the relief of the elevation: the one this build
+	// made, or a temporary one of the whole area, cropped once.
+	shadedElevation := ""
+	if summary.HasElevation {
+		shadedElevation = elevationPath
 	}
-	err = s.baseMapComposer.Compose(ctx, domain.ComposeRequest{
-		BaseImagePath: baseImage,
-		Area:          area,
-		Style:         request.Style,
-		Labels:        request.Labels,
-		Features:      features,
-		Destination:   baseMapPath,
-		Name:          request.BaseMapName(),
-		Attribution:   request.BaseMapAttribution(scenes),
+	elevationToShade := func() (string, error) {
+		if shadedElevation != "" {
+			return shadedElevation, nil
+		}
+		path, err := temporaryFile("elevation.tif")
+		if err != nil {
+			return "", err
+		}
+		report(domain.BuildStageCroppingElevation, "")
+		if err := b.RasterProcessor.CropElevation(ctx, area, path); err != nil {
+			return "", err
+		}
+		shadedElevation = path
+		return path, nil
+	}
+
+	// The base map of the detail area, exactly as a build of that area
+	// alone makes it: its own scenes, its own canvas, and the map features.
+	detailMap, err := s.buildBaseMap(ctx, report, request, baseMapPart{
+		area:             detail,
+		name:             request.BaseMapName(),
+		path:             baseMapPath,
+		labels:           request.Labels,
+		withFeatures:     request.Style != domain.BuildStyleSatellite,
+		baseImage:        "base.png",
+		temporaryFile:    temporaryFile,
+		elevationToShade: elevationToShade,
+		attribution:      request.BaseMapAttribution,
 	})
+	summary.Scenes = detailMap.scenes
 	if err != nil {
 		return fail(err)
 	}
-
-	report(domain.BuildStageRegistering, request.BaseMapName())
-	baseMap, err := s.register(request.BaseMapName(), baseMapPath, request.BaseMapOrigin(scenes), request.Force)
+	baseMap, err := s.register(request.BaseMapName(), baseMapPath, request.BaseMapOrigin(detailMap.scenes), request.Force)
 	if err != nil {
 		return fail(err)
 	}
 	summary.BaseMap, summary.HasBaseMap = baseMap, true
-	summary.Warnings = domain.BuildWarnings(request.Style, scenes, features)
+	summary.Warnings = domain.BuildWarnings(request.Style, detailMap.scenes, detailMap.features)
+
+	// The surroundings map of the whole area, for what the opening and the
+	// closing frames see beyond the detail area. Only the imagery or the
+	// relief: from that far, map features would not show, and asking the
+	// map service for every road of so large an area is more than it
+	// answers. Inside the detail area the detail map wins, being smaller.
+	if !surroundings {
+		return summary, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	surroundingsMap, err := s.buildBaseMap(ctx, report, request, baseMapPart{
+		area:             area,
+		name:             request.SurroundingsName(),
+		path:             surroundingsPath,
+		labels:           domain.LabelModeNone,
+		baseImage:        "surroundings.png",
+		temporaryFile:    temporaryFile,
+		elevationToShade: elevationToShade,
+		attribution:      request.SurroundingsAttribution,
+	})
+	summary.SurroundingsScenes = surroundingsMap.scenes
+	if err != nil {
+		return fail(err)
+	}
+	registeredSurroundings, err := s.register(request.SurroundingsName(), surroundingsPath, request.SurroundingsOrigin(surroundingsMap.scenes), request.Force)
+	if err != nil {
+		return fail(err)
+	}
+	summary.Surroundings, summary.HasSurroundings = registeredSurroundings, true
+	for _, warning := range domain.SceneWarnings(surroundingsMap.scenes) {
+		summary.Warnings = append(summary.Warnings, "surroundings map: "+warning)
+	}
 
 	return summary, nil
+}
+
+// baseMapPart is one of the base maps a build makes: the detail map of the
+// track with its margin, or the surroundings map of the whole area.
+type baseMapPart struct {
+	area         domain.BoundingBox
+	name, path   string
+	labels       domain.LabelMode
+	withFeatures bool // the map features of area are downloaded and drawn
+
+	baseImage        string // the name of its base image, in the temporary directory
+	temporaryFile    func(name string) (string, error)
+	elevationToShade func() (string, error) // for the map style
+	attribution      func([]domain.SatelliteScene) string
+}
+
+// builtBaseMap is what buildBaseMap used: the scenes (none for the map
+// style) and the map features.
+type builtBaseMap struct {
+	scenes   []domain.SatelliteScene
+	features []domain.VectorFeature
+}
+
+// buildBaseMap makes the base image of part — satellite imagery of the
+// scenes chosen for its area, or the shaded relief for the map style —
+// draws the map features over it when part asks for them, and composes it
+// into part.path. What it used is returned also when a later step fails.
+func (s *geoDataService) buildBaseMap(ctx context.Context, report func(domain.BuildStage, string), request domain.GeoDataBuildRequest, part baseMapPart) (builtBaseMap, error) {
+	b := s.build
+	var built builtBaseMap
+
+	if request.Style != domain.BuildStyleMap {
+		report(domain.BuildStageSearchingForScene, part.name)
+		found, err := b.SceneCatalog.FindScenes(ctx, part.area, request.MaxCloudPercent)
+		if err != nil {
+			return built, err
+		}
+		built.scenes = domain.SelectScenes(found, part.area)
+		if built.scenes == nil {
+			return built, fmt.Errorf("%w: no scene with at most %g%% cloud cover covers the area of %q; try a larger --max-cloud", domain.ErrNoSceneFound, request.MaxCloudPercent, part.name)
+		}
+	}
+
+	if part.withFeatures {
+		report(domain.BuildStageDownloadingMapFeatures, "")
+		features, err := b.VectorSource.Features(ctx, part.area)
+		if err != nil {
+			return built, err
+		}
+		built.features = features
+	}
+
+	baseImage, err := part.temporaryFile(part.baseImage)
+	if err != nil {
+		return built, err
+	}
+	switch request.Style {
+	case domain.BuildStyleMap:
+		elevation, err := part.elevationToShade()
+		if err != nil {
+			return built, err
+		}
+		report(domain.BuildStageComposingBaseMap, part.name)
+		if err := b.RasterProcessor.Hillshade(ctx, elevation, part.area, baseImage); err != nil {
+			return built, err
+		}
+	default:
+		report(domain.BuildStageWarpingSatelliteImagery, domain.SceneListing(built.scenes))
+		if err := b.RasterProcessor.WarpImagery(ctx, built.scenes, part.area, baseImage); err != nil {
+			return built, err
+		}
+		report(domain.BuildStageComposingBaseMap, part.name)
+	}
+
+	err = b.BaseMapComposer.Compose(ctx, domain.ComposeRequest{
+		BaseImagePath: baseImage,
+		Area:          part.area,
+		Style:         request.Style,
+		Labels:        part.labels,
+		Features:      built.features,
+		Destination:   part.path,
+		Name:          part.name,
+		Attribution:   part.attribution(built.scenes),
+	})
+	if err != nil {
+		return built, err
+	}
+	report(domain.BuildStageRegistering, part.name)
+	return built, nil
 }
 
 // buildInterruption names an error the context caused — or one an adapter

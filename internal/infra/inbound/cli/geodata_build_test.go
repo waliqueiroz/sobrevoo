@@ -158,6 +158,35 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		assert.Contains(t, stdout, "Warning: few roads were found in the area")
 	})
 
+	t.Run("should summarize the surroundings map when the build made one", func(t *testing.T) {
+		// given
+		detail := domain.BoundingBox{MinLatitude: -13.2, MaxLatitude: -13.0, MinLongitude: -39.7, MaxLongitude: -39.5}
+		area := domain.BoundingBox{MinLatitude: -13.6, MaxLatitude: -12.6, MinLongitude: -40.1, MaxLongitude: -39.1}
+		date := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+		summary := domain.GeoDataBuildSummary{
+			Area: area, DetailArea: detail, Style: domain.BuildStyleSatellite,
+			Scenes:     []domain.SatelliteScene{{ID: "S2A_DETAIL", Date: date, CloudCoverPercent: 1}},
+			BaseMap:    domain.GeoDataSource{Name: "itaquara", Path: "/data/itaquara.mbtiles", BoundingBox: detail},
+			HasBaseMap: true,
+			SurroundingsScenes: []domain.SatelliteScene{
+				{ID: "A", Date: date, CloudCoverPercent: 1}, {ID: "B", Date: date, CloudCoverPercent: 2}, {ID: "C", Date: date.AddDate(0, 1, 0), CloudCoverPercent: 3},
+			},
+			Surroundings:    domain.GeoDataSource{Name: "itaquara-surroundings", Path: "/data/itaquara-surroundings.mbtiles", BoundingBox: area},
+			HasSurroundings: true,
+		}
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().Build(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(summary, nil)
+
+		// when
+		stdout, _, err := executeGeoDataBuildCommand(t, mockedService, "--name", "itaquara")
+
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "Surroundings imagery: mosaic of 3 scenes, 2026-11-30 to 2026-12-30")
+		assert.Contains(t, stdout, `Surroundings map registered as "itaquara-surroundings" (/data/itaquara-surroundings.mbtiles)`)
+	})
+
 	t.Run("should pass every flag through to the request, the margin converted to meters", func(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)

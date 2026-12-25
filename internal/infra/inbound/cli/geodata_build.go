@@ -142,7 +142,9 @@ func capitalize(s string) string {
 // formatGeoDataBuildSummary renders a domain.GeoDataBuildSummary as the
 // English, human-readable summary of a build: the area built for, the
 // style and the satellite scene or scenes used when a base map was built,
-// what was registered and where, and every warning the build raised. A
+// what was registered and where — the surroundings map of what the default
+// flight sees beyond the margin included — and every warning the build
+// raised. A
 // build of only the elevation has no style to report.
 func formatGeoDataBuildSummary(summary domain.GeoDataBuildSummary) string {
 	var b strings.Builder
@@ -157,6 +159,13 @@ func formatGeoDataBuildSummary(summary domain.GeoDataBuildSummary) string {
 	if summary.HasBaseMap {
 		fmt.Fprintf(&b, "Base map registered as %q (%s), covering %s\n",
 			summary.BaseMap.Name, summary.BaseMap.Path, formatBoundingBox(summary.BaseMap.BoundingBox))
+	}
+	if summary.HasSurroundings {
+		if len(summary.SurroundingsScenes) > 0 {
+			fmt.Fprintf(&b, "Surroundings imagery: %s\n", domain.SceneListing(summary.SurroundingsScenes))
+		}
+		fmt.Fprintf(&b, "Surroundings map registered as %q (%s), covering %s\n",
+			summary.Surroundings.Name, summary.Surroundings.Path, formatBoundingBox(summary.Surroundings.BoundingBox))
 	}
 	if summary.HasElevation {
 		fmt.Fprintf(&b, "Elevation registered as %q (%s), covering %s\n",

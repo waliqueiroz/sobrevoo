@@ -951,3 +951,84 @@ func Benchmark_SelectScenes_500ScenesWithoutPair(b *testing.B) {
 		}
 	}
 }
+
+func Test_GeoDataBuildRequest_Surroundings(t *testing.T) {
+	request := func(style domain.BuildStyle, force bool) domain.GeoDataBuildRequest {
+		built, err := domain.NewGeoDataBuildRequest("itaquara", style, domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, force)
+		require.NoError(t, err)
+		return built
+	}
+	date := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	scenes := []domain.SatelliteScene{{ID: "S2A_X", Date: date}}
+
+	t.Run("should name, credit and trace the surroundings map", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, "itaquara-surroundings", request(domain.BuildStyleHybrid, false).SurroundingsName())
+		assert.Equal(t, "Contains modified Copernicus Sentinel data 2026", request(domain.BuildStyleHybrid, false).SurroundingsAttribution(scenes))
+		assert.Equal(t, "built by geodata build: Sentinel-2 S2A_X 2026-11-30 (hybrid surroundings)", request(domain.BuildStyleHybrid, false).SurroundingsOrigin(scenes))
+		assert.Equal(t, "Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus", request(domain.BuildStyleMap, false).SurroundingsAttribution(nil))
+		assert.Equal(t, "built by geodata build: Copernicus DEM GLO-30 hillshade (map surroundings)", request(domain.BuildStyleMap, false).SurroundingsOrigin(nil))
+	})
+
+	t.Run("should refuse a surroundings name already registered unless forced", func(t *testing.T) {
+		// given
+		registered := []domain.GeoDataSource{{Name: "itaquara-surroundings"}}
+
+		// when / then
+		assert.ErrorIs(t, request(domain.BuildStyleHybrid, false).EnsureSurroundingsNameFree(registered), domain.ErrDataSourceNameAlreadyUsed)
+		assert.NoError(t, request(domain.BuildStyleHybrid, true).EnsureSurroundingsNameFree(registered))
+		assert.NoError(t, request(domain.BuildStyleHybrid, false).EnsureSurroundingsNameFree(nil))
+	})
+
+	t.Run("should sum a mosaic up in the origin instead of naming every scene", func(t *testing.T) {
+		// given
+		mosaic := []domain.SatelliteScene{
+			{ID: "A", Date: date}, {ID: "B", Date: date.AddDate(0, -5, 0)}, {ID: "C", Date: date.AddDate(0, 1, 0)},
+		}
+
+		// when / then
+		assert.Equal(t, "built by geodata build: Sentinel-2 mosaic of 3 scenes, 2026-06-30 to 2026-12-30 (satellite)",
+			request(domain.BuildStyleSatellite, false).BaseMapOrigin(mosaic))
+		assert.Equal(t, "mosaic of 3 scenes, 2026-06-30 to 2026-12-30", domain.SceneListing(mosaic))
+		assert.Equal(t, "A", domain.SceneListing(mosaic[:1]))
+	})
+}
+
+func Test_SceneWarnings(t *testing.T) {
+	date := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	t.Run("should gather the cloudy scenes of a mosaic in one warning", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{
+			{ID: "A", Date: date, CloudCoverPercent: 12}, {ID: "B", Date: date, CloudCoverPercent: 18}, {ID: "C", Date: date, CloudCoverPercent: 2},
+		}
+
+		// when
+		warnings := domain.SceneWarnings(scenes)
+
+		// then
+		require.Len(t, warnings, 1)
+		assert.Equal(t, "2 of the 3 scenes have more than 10% cloud cover, up to 18.0%", warnings[0])
+	})
+
+	t.Run("should warn when the scenes of a mosaic are months apart", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{{ID: "A", Date: date}, {ID: "B", Date: date.AddDate(0, -4, 0)}}
+
+		// when
+		warnings := domain.SceneWarnings(scenes)
+
+		// then
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0], "2026-07-30 to 2026-11-30")
+		assert.Contains(t, warnings[0], "seams between seasons")
+	})
+
+	t.Run("should not warn about scenes weeks apart", func(t *testing.T) {
+		// given
+		scenes := []domain.SatelliteScene{{ID: "A", Date: date}, {ID: "B", Date: date.AddDate(0, 0, -30)}}
+
+		// when / then
+		assert.Empty(t, domain.SceneWarnings(scenes))
+	})
+}
