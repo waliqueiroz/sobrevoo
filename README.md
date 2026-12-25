@@ -107,18 +107,37 @@ próprio trajeto:
 ```console
 $ sobrevoo geodata build pedalada.gpx --name sp
 Checking
+Checking: GDAL 3.8.4
+Planning the area: about 7482 km² (86 by 87 km)
 Cropping the elevation
-Searching for a scene
-Downloading map features
-Warping satellite imagery
-Composing the base map
-Registering
-Area: lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
+Registering: sp-elevation
+Searching for a scene: sp
+Getting the map features
+Finding the OpenStreetMap region
+Finding the OpenStreetMap region: downloading the region index: 2.1 MiB of 2.1 MiB (100%), 1.8 MiB/s
+Finding the OpenStreetMap region: Sudeste (sudeste)
+Downloading the OpenStreetMap extract: Sudeste: 1.1 GiB of 1.1 GiB (100%), 9.4 MiB/s
+Reading the OpenStreetMap extract: Sudeste: 1.1 GiB of 1.1 GiB (100%), 61.2 MiB/s
+Warping satellite imagery: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341
+Composing the base map: sp
+Registering: sp
+Searching for a scene: sp-surroundings
+Warping satellite imagery: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341
+Composing the base map: sp-surroundings
+Registering: sp-surroundings
+Area: lat [-23.950000, -23.170000], lon [-47.080000, -46.235000]
 Style: hybrid
 Scene: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341 (2026-11-30, 3.2% cloud)
 Base map registered as "sp" (/home/voce/.sobrevoo/data/sp.mbtiles), covering lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
-Elevation registered as "sp-elevation" (/home/voce/.sobrevoo/data/sp-elevation.tif), covering lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
+Surroundings imagery: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341
+Surroundings map registered as "sp-surroundings" (/home/voce/.sobrevoo/data/sp-surroundings.mbtiles), covering lat [-23.950000, -23.170000], lon [-47.080000, -46.235000]
+Elevation registered as "sp-elevation" (/home/voce/.sobrevoo/data/sp-elevation.tif), covering lat [-23.950000, -23.170000], lon [-47.080000, -46.235000]
 ```
+
+No terminal, as linhas do download e da leitura do recorte são reescritas
+enquanto andam, com o tempo restante; acima ficam como terminam. Numa
+construção seguinte na mesma região, o recorte vem do cache e a leitura diz
+a data em que ele foi baixado (`Sudeste, cached on 2026-12-20`).
 
 O `geodata build` é o único comando que acessa a rede, e só quando você o
 invoca: ele baixa a imagem de satélite Sentinel-2 mais limpa que cobre a
@@ -511,6 +530,7 @@ redesenhados. O que vale depende do que mudou:
 | nada (só um `--output` novo), ou a execução anterior foi interrompida | reaproveitado | reaproveitado | reaproveitados; só os que faltam são desenhados |
 | só `--quality`, com um `--output` novo | reaproveitado | reaproveitado | reaproveitados (só o vídeo é refeito) |
 | `--resolution`, uma flag de aparência ou de sobreposição | reaproveitado | reaproveitado | redesenhados |
+| as fotos (`--photos` ou o conteúdo delas), `--photo-mode`, `--photo-duration` ou `--photo-time-shift` | reaproveitado | reaproveitado | redesenhados |
 | `--base-map` ou `--elevation`, ou o registro, de um jeito que muda as fontes de que o recorte seria tirado agora (inclusive passar de seleção automática para explícita, ou o contrário) | reaproveitado | refeito | redesenhados |
 | `--duration`, `--fps`, `--distance`, `--tilt`, `--aspect`, `--simplification`, `--smoothing` ou o próprio trajeto | refeito | refeito | redesenhados |
 
@@ -795,11 +815,17 @@ sobrevoo render all   <plano.json> <recorte.zip> --output <diretório> [flags] [
 ```
 
 É a etapa 4 do voo: desenha quadros a partir de um plano e de um recorte
-**feito desse mesmo plano**. Os dois aceitam `--resolution` e as flags de
-aparência e de sobreposição.
+**feito desse mesmo plano**. Os dois aceitam `--resolution`, as flags de
+aparência e de sobreposição e as de fotos (`--photos`, `--photo-mode`,
+`--photo-duration` e `--photo-time-shift`, descritas em
+[Fotos do trajeto](#fotos-do-trajeto)).
 
 - **`render frame`** desenha um quadro só: `--number` (obrigatória, de 0 ao
-  total de quadros do plano menos 1) num PNG em `--output` (obrigatória).
+  total de quadros do vídeo menos 1) num PNG em `--output` (obrigatória).
+  Sem fotos, ou no modo `overlay`, o vídeo tem os mesmos quadros do plano.
+  No modo `pause`, os quadros congelados das pausas também têm número, então
+  há mais números que quadros no plano, e o quadro sai idêntico ao de mesmo
+  número no `render all` com as mesmas flags.
 - **`render all`** desenha todos, como `frame_000000.png`,
   `frame_000001.png`, ..., no diretório `--output` (obrigatória; criado se
   não existir), com o progresso na tela.
@@ -938,6 +964,7 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `63` | área já coberta pelos dados registrados, ou arquivo de destino já existente (use `--force` para construir mesmo assim) | `geodata build` |
 | `64` | construção interrompida | `geodata build` |
 | `65` | falha durante a construção | `geodata build` |
+| `66` | `cache clear` sem `--confirm` | `cache clear` |
 | `67` | modo, duração ou correção de hora de foto inválidos | `--photo-mode`, `--photo-duration`, `--photo-time-shift` |
 | `68` | fotos pedidas de um trajeto sem horários | `--photos` |
 | `69` | caminho de fotos inexistente, ou arquivo apontado em formato não suportado (HEIC inclusive) | `--photos` |
