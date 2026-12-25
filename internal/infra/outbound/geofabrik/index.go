@@ -55,7 +55,9 @@ func (s Source) index(ctx context.Context, progress func(domain.GeoDataBuildProg
 	info, statErr := os.Stat(path)
 	fresh := statErr == nil && time.Since(info.ModTime()) < s.indexMaxAge
 	if !fresh {
-		err := s.download(ctx, s.indexURL, path, "", func(transfer domain.TransferProgress) {
+		// the index is small and has no published checksum, so it is always
+		// downloaded whole, never resumed from a .part of unknown worth
+		err := s.download(ctx, s.indexURL, path, "", false, func(transfer domain.TransferProgress) {
 			progress(domain.GeoDataBuildProgress{Stage: domain.BuildStageFindingMapRegion, Detail: "downloading the region index", Transfer: transfer, HasTransfer: true})
 		})
 		if err != nil && (statErr != nil || ctx.Err() != nil) {

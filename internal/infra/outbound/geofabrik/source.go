@@ -59,6 +59,10 @@ type Source struct {
 	indexMaxAge   time.Duration
 	extractMaxAge time.Duration
 
+	// stallTimeout is how long a download may go without a byte before it
+	// is given up, the .part kept for the next build to resume.
+	stallTimeout time.Duration
+
 	// progressInterval is the least time between two reports of how far a
 	// transfer got, a field so tests see every report.
 	progressInterval time.Duration
@@ -87,6 +91,7 @@ func NewSource(cacheDirectory string) Source {
 		directory:        filepath.Join(cacheDirectory, cacheSubdirectory),
 		indexMaxAge:      7 * 24 * time.Hour,
 		extractMaxAge:    30 * 24 * time.Hour,
+		stallTimeout:     60 * time.Second,
 		progressInterval: 250 * time.Millisecond,
 		decoders:         runtime.GOMAXPROCS(0),
 		bufferMeters:     2000,

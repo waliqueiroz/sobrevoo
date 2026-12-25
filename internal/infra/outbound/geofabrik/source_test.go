@@ -120,6 +120,14 @@ type geofabrikServer struct {
 
 	// failExtract makes the extract answer 503.
 	failExtract bool
+
+	// stallExtract makes the extract send its first half and then nothing
+	// more until the client gives up.
+	stallExtract bool
+
+	// staleChecksums are checksums answered, one per request, before the
+	// right one: what the server published before a newer extract.
+	staleChecksums []string
 }
 
 func newGeofabrikServer(t *testing.T, extract []byte) *geofabrikServer {
@@ -150,20 +158,31 @@ func (s *geofabrikServer) serve(w http.ResponseWriter, r *http.Request) {
 	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 		s.ranges = append(s.ranges, rangeHeader)
 	}
-	fail := s.failExtract
+	fail, stall := s.failExtract, s.stallExtract
+	checksum := s.checksum
+	if r.URL.Path == "/nordeste-latest.osm.pbf.md5" && len(s.staleChecksums) > 0 {
+		checksum, s.staleChecksums = s.staleChecksums[0], s.staleChecksums[1:]
+	}
 	s.mu.Unlock()
 
 	switch r.URL.Path {
 	case "/index-v1.json":
 		_, _ = w.Write([]byte(s.index()))
 	case "/nordeste-latest.osm.pbf.md5":
-		fmt.Fprintf(w, "%s  nordeste-latest.osm.pbf\n", s.checksum)
+		fmt.Fprintf(w, "%s  nordeste-latest.osm.pbf\n", checksum)
 	case "/nordeste-latest.osm.pbf":
 		if fail {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		body := s.extract
+		if stall {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			_, _ = w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
 		if rangeHeader := r.Header.Get("Range"); strings.HasPrefix(rangeHeader, "bytes=") {
 			from, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rangeHeader, "bytes="), "-"))
 			if err != nil || from > len(body) {
@@ -422,6 +441,59 @@ func Test_Source_Features(t *testing.T) {
 		// then
 		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
 		assert.ErrorContains(t, err, "sobrevoo cache clear --confirm")
+	})
+}
+
+func Test_Source_Download(t *testing.T) {
+	t.Run("should give up a download that stops sending, keeping what came to resume from", func(t *testing.T) {
+		// given
+		extract := testExtract(t)
+		server := newGeofabrikServer(t, extract)
+		server.stallExtract = true
+		source := sourceFor(t, server)
+		source.stallTimeout = 200 * time.Millisecond
+
+		// when
+		_, err := source.Features(context.Background(), testArea, nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.ErrorContains(t, err, "run the build again to resume the download")
+		kept, statErr := os.Stat(filepath.Join(source.directory, "nordeste.osm.pbf.part"))
+		require.NoError(t, statErr)
+		assert.Equal(t, int64(len(extract)/2), kept.Size())
+	})
+
+	t.Run("should accept a download that matches the checksum asked again, when a newer extract came out meanwhile", func(t *testing.T) {
+		// given
+		server := newGeofabrikServer(t, testExtract(t))
+		server.staleChecksums = []string{strings.Repeat("1", 32)}
+		source := sourceFor(t, server)
+
+		// when
+		features, err := source.Features(context.Background(), testArea, nil)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, wantFeatures, rounded(features))
+		assert.Equal(t, 1, server.asked("/nordeste-latest.osm.pbf"))
+		assert.Equal(t, 2, server.asked("/nordeste-latest.osm.pbf.md5"))
+	})
+
+	t.Run("should always download the region index whole, never resuming it", func(t *testing.T) {
+		// given
+		server := newGeofabrikServer(t, testExtract(t))
+		source := sourceFor(t, server)
+		require.NoError(t, os.MkdirAll(source.directory, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(source.directory, "index-v1.json.part"), []byte(`{"type":"Feat`), 0o644))
+
+		// when
+		features, err := source.Features(context.Background(), testArea, nil)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, wantFeatures, rounded(features))
+		assert.Empty(t, server.ranges)
 	})
 }
 

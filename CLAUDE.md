@@ -1036,8 +1036,11 @@ Geofabrik, escolhe a menor região (área do contorno, buracos descontados;
 empate pelo id) que cobre a área — pontos ao longo das bordas dentro do
 contorno e nenhum vértice do contorno dentro da área —, baixa o recorte
 para `~/.sobrevoo/cache/geofabrik/<id>.osm.pbf` via `.part` (retomado com
-`Range`, conferido com o `.md5` da Geofabrik, recomeçado uma vez do zero
-se um retomado não bater) e lê o PBF numa única passada com
+`Range`, conferido com o `.md5` da Geofabrik — pedido de novo antes de
+recusar, porque a Geofabrik publica um recorte novo por dia —, recomeçado
+uma vez do zero se um retomado não bater, e interrompido por um watchdog
+depois de 60 s sem bytes, com o `.part` guardado; o índice é sempre
+baixado inteiro, nunca retomado) e lê o PBF numa única passada com
 `github.com/qedus/osmpbf` (Go puro — o `paulmach/osm` exige cgo com zlib):
 guarda só os nós dentro da área crescida de 2 km, desenha vias e águas
 pelos trechos de nós conhecidos (cortadas onde saem e voltam) e costura os

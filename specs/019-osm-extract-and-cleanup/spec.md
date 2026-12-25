@@ -48,6 +48,10 @@ Durante o download e a leitura do recorte, o CLI mostra tamanho, quanto já foi,
 - Recorte em cache corrompido: erro 61, sugerindo `cache clear --confirm`.
 - Vias que saem da área e voltam: desenhadas em trechos, sem linha falsa ligando as pontas.
 - Dois registros apontando para o mesmo arquivo: `remove` de um mantém o arquivo; `clear --delete-files` apaga uma vez.
+- Área que cruza a divisa de duas sub-regiões (Bahia e Minas): nenhuma cobre, e o recorte é o do país inteiro (o Brasil tem uns 2,1 GB).
+- Download que para de receber dados por 60 s: erro 61, com o `.part` guardado para o build seguinte retomar.
+- A Geofabrik publica um recorte novo durante o download: o MD5 é pedido de novo antes de recusar.
+- Sem trava de cache: dois builds na mesma região ao mesmo tempo, ou um `cache clear` durante um build, podem disputar o mesmo arquivo — o mesmo nível de proteção do registro.
 
 ## Requisitos
 
@@ -58,6 +62,11 @@ Durante o download e a leitura do recorte, o CLI mostra tamanho, quanto já foi,
 - **FR-005**: `cache list` MUST listar o que o cache guarda e o tamanho de cada coisa; `cache clear` MUST exigir `--confirm` (sem ele, `ErrCacheClearNotConfirmed`, código 66) e nunca tocar no registro nem em arquivos registrados.
 - **FR-006**: `--delete-files` em `geodata remove` e `geodata clear` MUST apagar só arquivos dentro do diretório de dados que nenhum outro registro use, e o resumo MUST dizer, para cada um, se foi apagado ou por que ficou. Sem a flag, nada muda.
 - **FR-007**: A atribuição (`© OpenStreetMap contributors`) e o desenho das feições MUST continuar como na etapa 18.
+
+## Dívidas conhecidas
+
+- Cada build lê o recorte inteiro (centenas de MB) de novo; um cache das feições filtradas por área evitaria isso.
+- Um aviso quando a região escolhida é um país ou um continente ainda não existe; o progresso só mostra o nome da região.
 
 ## Fora de escopo
 

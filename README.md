@@ -130,12 +130,18 @@ voo. Os arquivos ficam em `~/.sobrevoo/data/`; o que foi baixado no caminho
 fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
 área não baixar tudo de novo. As ruas, águas e nomes vêm de um recorte
 `.osm.pbf` da [Geofabrik](https://download.geofabrik.de): o `build` escolhe
-sozinho a menor região que cobre a área, baixa o recorte uma vez (no
-Brasil, a região inteira, como o Nordeste, na casa de centenas de MB), com
-o progresso do download na tela, e filtra a área localmente. As
+sozinho a menor região que cobre a área, baixa o recorte uma vez, com o
+progresso do download na tela, e filtra a área localmente. No Brasil, a
+menor divisão é a região: o Nordeste inteiro tem uns 450 MB. Um trajeto
+que cruza a divisa entre duas regiões (Bahia e Minas, por exemplo) não cabe
+em nenhuma, e o recorte passa a ser o do Brasil inteiro, uns 2,1 GB. As
 construções seguintes na mesma região reaproveitam o recorte do cache por
-30 dias; `sobrevoo cache list` mostra o que está guardado e
-`sobrevoo cache clear --confirm` apaga. A área construída é a do trajeto expandida
+30 dias, sem rede para as ruas, mas leem o arquivo inteiro de novo a cada
+build; `sobrevoo cache list` mostra o que está guardado e
+`sobrevoo cache clear --confirm` apaga. Um download que para de receber
+dados por 60 segundos é interrompido e retomado de onde parou no build
+seguinte. Não rode dois builds na mesma região ao mesmo tempo, nem um
+`cache clear` durante um build: como o registro, o cache não tem trava. A área construída é a do trajeto expandida
 por uma margem (6 km por padrão, `--margin`) somada a tudo que a câmera do
 `fly` enxerga com os padrões dele: a abertura e o fechamento mostram o
 trajeto inteiro de longe, então um único `build` já basta para o `fly`
