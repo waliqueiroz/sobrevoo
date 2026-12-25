@@ -129,8 +129,15 @@ com o GDAL e já os registra, como `sp` e `sp-elevation`, prontos para o
 voo. Os arquivos ficam em `~/.sobrevoo/data/`; o que foi baixado no caminho
 fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
 área não baixar tudo de novo. A área construída é a do trajeto expandida
-por uma margem (6 km por padrão, `--margin`), porque a câmera enxerga o
-entorno, não só o traçado. As opções de estilo e as demais flags estão na
+por uma margem (6 km por padrão, `--margin`) somada a tudo que a câmera do
+`fly` enxerga com os padrões dele: a abertura e o fechamento mostram o
+trajeto inteiro de longe, então um único `build` já basta para o `fly`
+padrão. Para isso o `build` registra dois mapas: `sp`, o de detalhe, só do
+trajeto com a margem, com a mesma resolução de antes e as ruas e nomes, e
+`sp-surroundings`, o entorno mais grosso, só com a imagem ou o relevo, para
+a abertura e o fechamento. O `fly` usa o de detalhe onde ele cobre (perto
+do trajeto) e o entorno no resto; com `--base-map sp` ele usa só o de
+detalhe e não cobre a abertura. As opções de estilo e as demais flags estão na
 [referência do `geodata`](#geodata).
 
 Se preferir trazer os arquivos prontos — um mapa que você já tem, outra
@@ -606,16 +613,24 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   satélite). `--only` constrói só o mapa (`base-map`), só o relevo
   (`elevation`) ou os dois (`both`, o padrão). `--labels none` omite os
   nomes de lugares. `--margin` é a margem em quilômetros em volta da área
-  do trajeto (6 por padrão) e `--max-cloud`, a maior cobertura de nuvem que
-  a cena de satélite pode ter, em porcentagem (20 por padrão); a cena
-  escolhida é sempre a de menor nuvem que cobre a área — se nenhuma cobre
-  sozinha, duas complementares são combinadas, e se nem assim, o comando
-  recusa sem construir nada. Sem `--force`, um nome já registrado, uma
+  do trajeto (6 por padrão); a área construída é essa somada ao que a
+  câmera do `fly` padrão enxerga, em dois mapas: o de detalhe (`<nome>`),
+  da área da margem, com a resolução de sempre, e o de entorno
+  (`<nome>-surroundings`), do resto, mais grosso. As ruas e os nomes são
+  desenhados só no de detalhe: na abertura, vista de longe, eles aparecem
+  só num retângulo em volta do trajeto. `--max-cloud` é a
+  maior cobertura de nuvem que a cena de satélite pode ter, em porcentagem
+  (20 por padrão); a cena escolhida é sempre a de menor nuvem que cobre a
+  área — se nenhuma cobre sozinha, duas complementares são combinadas, e
+  se nem assim, até 25 cenas em mosaico; se nem o mosaico cobre, o comando
+  recusa sem construir o mapa. Sem `--force`, um nome já registrado, uma
   área já coberta pelos dados registrados ou um arquivo de destino já
   existente em `~/.sobrevoo/data/` recusa a construção antes de baixar
   qualquer coisa; com `--force`, os arquivos e registros do mesmo nome são
-  substituídos. Uma área de construção acima de 25.000 km² também é
-  recusada antes de baixar: diminua a margem ou divida o trajeto. O relevo
+  substituídos. Uma área de construção acima de 100.000 km² também é
+  recusada antes de baixar: divida o trajeto. Perto do teto, a construção
+  baixa centenas de megabytes e o relevo sozinho passa de 400 MB; o
+  começo do build mostra o tamanho da área. O relevo
   é construído e registrado primeiro: se o mapa falhar depois, o relevo
   fica registrado e o erro diz isso. Avisos no resumo apontam uma cena com
   nuvem acima de 10% ou uma área com poucas ruas mapeadas. Um trajeto que
@@ -832,7 +847,7 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `56` | nome registrado como o outro tipo (um relevo pedido como mapa base, ou o contrário) | `--base-map`/`--elevation` |
 | `57` | `geodata clear` sem `--confirm` | `geodata clear` |
 | `58` | recorte guardado feito de outras fontes que as pedidas agora (uso interno do reaproveitamento) | `fly --keep` |
-| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 25.000 km²) | `geodata build` |
+| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 100.000 km²) | `geodata build` |
 | `60` | GDAL indisponível ou antigo demais | `geodata build` |
 | `61` | falha ao baixar os dados abertos | `geodata build` |
 | `62` | nenhuma cena de satélite cobre a área dentro da nuvem máxima | `geodata build` |

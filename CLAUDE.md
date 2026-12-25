@@ -930,7 +930,11 @@ explicitamente fora de escopo.
 
 `geodata build <trajeto.gpx> --name X` (`specs/018-geo-data-build/`)
 constrói o mapa base e o relevo da área em volta de um trajeto — a caixa do
-trajeto limpo expandida por `--margin` (6 km por padrão) — a partir de
+trajeto limpo expandida por `--margin` (6 km por padrão), somada à área de
+interesse do plano de câmera com os padrões do `fly` (`domain.BuildArea`,
+para um único `build` bastar ao `fly` padrão; o `GeoDataService` recebe o
+`CameraPlanService`, os `PlanParameters` padrão e o `SliceTuning` em
+`application.GeoDataBuildDependencies`) — a partir de
 dados abertos, e os registra pelo mesmo fluxo interno do `register`, com
 procedência (`GeoDataSource.Origin`, mostrada pelo `geodata list` entre
 colchetes): `~/.sobrevoo/data/<name>.mbtiles` registrado como `<name>` e
@@ -957,9 +961,17 @@ cima), `satellite` (só a imagem) e `map` (ruas sobre hillshade do relevo,
 sem imagem); `--labels places|none`, `--only both|base-map|elevation`,
 `--max-cloud` (20% por padrão) e `--force`. A cena é a de menor nuvem cuja
 geometria real de footprint cobre a área (a caixa envolvente é só
-pré-filtro); se nenhuma cobre, até duas complementares em mosaico, com a
-menos nublada pintando por cima onde se sobrepõem; se nem assim,
-`ErrNoSceneFound` (62) sem construir o mapa. Área acima de 25.000 km² é
+pré-filtro); se nenhuma cobre, até duas complementares, e se nem assim um
+mosaico guloso de até 25 cenas, com a menos nublada pintando por cima onde
+se sobrepõem; se nem o mosaico cobre, `ErrNoSceneFound` (62) sem construir
+o mapa. O mapa base sai em duas fontes: `<name>` (detalhe), só da caixa
+com a margem, com as próprias cenas, canvas e feições — a qualidade de um
+build só dessa área, que é o piso —, e `<name>-surroundings`, da área
+inteira, mais grosso e sem feições; o recorte escolhe por região a fonte
+menor, então o detalhe vale perto do trajeto. Os vetores do Overpass são
+pedidos só para a área da margem. A cobertura das cenas é testada numa
+grade de ~250 m de passo (bitsets), os pares só entre as 50 menos nubladas,
+e a busca do Earth Search segue as páginas (até 20 de 500). Área acima de 100.000 km² é
 recusada no domínio antes de baixar (`ErrInvalidBuildRequest`, 59). O
 canvas é Web Mercator sobre a área, a 1,5 m/px com teto de 10000 px por
 lado; tiles PNG de 256, zooms 11 até no máximo 17 — o zoom máximo escrito

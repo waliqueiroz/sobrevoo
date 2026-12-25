@@ -136,6 +136,19 @@ func arguments(t *testing.T, call []string, flag string, count int) []string {
 	return nil
 }
 
+// extentArgument is the -te of a recorded call, as numbers: west, south,
+// east, north.
+func extentArgument(t *testing.T, call []string) [4]float64 {
+	t.Helper()
+	var extent [4]float64
+	for i, field := range arguments(t, call, "-te", 4) {
+		value, err := strconv.ParseFloat(field, 64)
+		require.NoError(t, err)
+		extent[i] = value
+	}
+	return extent
+}
+
 func numberArgument(t *testing.T, call []string, flag string) float64 {
 	t.Helper()
 	value, err := strconv.ParseFloat(argument(t, call, flag), 64)
@@ -457,7 +470,13 @@ func Test_Processor_CropElevation(t *testing.T) {
 		assert.Contains(t, call, "-nomd",
 			"the PixelIsPoint metadata of the DEM must not be copied, or the registered extent sits half a pixel off")
 		assert.Equal(t, "EPSG:4326", argument(t, call, "-t_srs"))
-		assert.Equal(t, []string{"-40.02", "-13.53", "-39.85", "-13.36"}, arguments(t, call, "-te", 4))
+		extent := extentArgument(t, call)
+		assert.Equal(t, -40.02, extent[0], "the western edge stays where the area has it")
+		assert.Equal(t, -13.36, extent[3], "the northern edge stays where the area has it")
+		assert.InDelta(t, -13.53, extent[1], elevationResolutionDegrees,
+			"the southern edge is the area's, or one cell out at most")
+		assert.InDelta(t, -39.85, extent[2], elevationResolutionDegrees,
+			"the eastern edge is the area's, or one cell out at most")
 		assert.Equal(t, "-9999", argument(t, call, "-dstnodata"))
 		assert.Equal(t, "Float32", argument(t, call, "-ot"))
 		assert.Equal(t, "GTiff", argument(t, call, "-of"))
@@ -467,6 +486,58 @@ func Test_Processor_CropElevation(t *testing.T) {
 		for _, field := range call {
 			assert.NotContains(t, field, "W041", "the missing ocean tile is left out")
 		}
+	})
+
+	t.Run("should grow the extent to whole cells so the crop holds the whole area", func(t *testing.T) {
+		// given the area a live build cropped 471 by 460 cells: 471.03 cells
+		// wide and 460.07 high, which gdalwarp rounds down, leaving the crop
+		// a fraction of a cell short of the eastern and southern edges
+		processor, log := fakeGDAL(t)
+		bucket, _ := demBucket(t, "S14_00_W040_00")
+		processor.demBase = bucket.URL
+		area := domain.BoundingBox{MinLatitude: -13.523899, MaxLatitude: -13.396101, MinLongitude: -39.995421, MaxLongitude: -39.864579}
+
+		// when
+		err := processor.CropElevation(context.Background(), area, filepath.Join(t.TempDir(), "elevation.tif"))
+
+		// then the extent is a whole number of cells, 472 by 461, and holds
+		// the area on every side
+		require.NoError(t, err)
+		recorded := calls(t, log)
+		require.Len(t, recorded, 1)
+		extent := extentArgument(t, recorded[0])
+		west, south, east, north := extent[0], extent[1], extent[2], extent[3]
+		assert.Equal(t, area.MinLongitude, west)
+		assert.Equal(t, area.MaxLatitude, north)
+		assert.GreaterOrEqual(t, east, area.MaxLongitude)
+		assert.LessOrEqual(t, south, area.MinLatitude)
+		assert.InDelta(t, 472, (east-west)/elevationResolutionDegrees, 1e-6)
+		assert.InDelta(t, 461, (north-south)/elevationResolutionDegrees, 1e-6)
+	})
+
+	t.Run("should grow the extent to whole cells in the northern and eastern hemispheres too", func(t *testing.T) {
+		// given the live build's area mirrored across the equator and the
+		// prime meridian
+		processor, log := fakeGDAL(t)
+		bucket, _ := demBucket(t, "N13_00_E039_00")
+		processor.demBase = bucket.URL
+		area := domain.BoundingBox{MinLatitude: 13.396101, MaxLatitude: 13.523899, MinLongitude: 39.864579, MaxLongitude: 39.995421}
+
+		// when
+		err := processor.CropElevation(context.Background(), area, filepath.Join(t.TempDir(), "elevation.tif"))
+
+		// then
+		require.NoError(t, err)
+		recorded := calls(t, log)
+		require.Len(t, recorded, 1)
+		extent := extentArgument(t, recorded[0])
+		west, south, east, north := extent[0], extent[1], extent[2], extent[3]
+		assert.Equal(t, area.MinLongitude, west)
+		assert.Equal(t, area.MaxLatitude, north)
+		assert.GreaterOrEqual(t, east, area.MaxLongitude)
+		assert.LessOrEqual(t, south, area.MinLatitude)
+		assert.InDelta(t, 472, (east-west)/elevationResolutionDegrees, 1e-6)
+		assert.InDelta(t, 461, (north-south)/elevationResolutionDegrees, 1e-6)
 	})
 
 	t.Run("should name the tiles of the northern and eastern hemispheres", func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/bits"
 	"sort"
 	"strings"
 	"time"
@@ -208,16 +209,63 @@ func (r GeoDataBuildRequest) ElevationName() string {
 	return r.Name + "-elevation"
 }
 
+// SurroundingsName is the registry name of the built surroundings map: the
+// coarser base map of everything the default flight sees beyond the
+// detail area, for the opening and closing frames. Inside the detail area
+// the base map under BaseMapName wins (SelectSource prefers the smaller
+// source), so the flight near the track reads the same detail as before.
+func (r GeoDataBuildRequest) SurroundingsName() string {
+	return r.Name + "-surroundings"
+}
+
+// EnsureSurroundingsNameFree refuses, unless the request forces it, a
+// build whose surroundings map would take a name already registered, with
+// ErrDataSourceNameAlreadyUsed, the same refusal EnsureNoConflicts gives
+// for the other names. Only a build that makes a surroundings map asks.
+func (r GeoDataBuildRequest) EnsureSurroundingsNameFree(registered []GeoDataSource) error {
+	if r.Force {
+		return nil
+	}
+	for _, source := range registered {
+		if source.Name == r.SurroundingsName() {
+			return fmt.Errorf("%w: %q is already registered; choose another name or re-run with --force to replace it", ErrDataSourceNameAlreadyUsed, source.Name)
+		}
+	}
+	return nil
+}
+
 // maxBuildAreaSquareKilometers is the largest area one build makes data
-// for. It is far past any real track — a 300 km ride with the default
-// margin is some 3,700 square kilometers of bounding box, a 1,000 km
-// straight corridor some 12,000 — and past what the sources can serve
-// anyway: a Sentinel-2 tile is about 110 by 110 km, so even the two-scene
-// mosaic the selection allows cannot cover much more, and the elevation
-// alone at this size is on the order of a hundred megabytes before
-// compression. What it refuses is the absurd: a margin or a track that
-// would download and tile a small country.
-const maxBuildAreaSquareKilometers = 25000
+// for. The area is not only the track grown by the margin but also
+// everything the camera of "fly" sees with its default settings
+// (BuildArea), and the opening and closing frames show the whole track
+// from far enough to frame it: the area grows with the track, to some
+// 30,000 square kilometers for a ride whose bounding box is 18 km across.
+// The limit keeps the runs and rides the tool is for — stories of a run
+// or a bike ride — inside it, and refuses what would download and tile a
+// small country.
+const maxBuildAreaSquareKilometers = 100000
+
+// BuildArea is the area a build makes data for: margin — the track grown
+// by the margin — together with view, the area a flight planned with the
+// default camera sees (CameraPlan.AreaOfInterest), so "fly" with its
+// defaults finds every tile and elevation it needs in what one build made.
+// An empty view, from a plan with no frames, leaves margin as it is. A view
+// crossing the antimeridian is refused with ErrInvalidBuildRequest, the
+// same as a margin that would cross it.
+func BuildArea(margin, view BoundingBox) (BoundingBox, error) {
+	if view == (BoundingBox{}) {
+		return margin, nil
+	}
+	if view.CrossesAntimeridian || margin.CrossesAntimeridian {
+		return BoundingBox{}, fmt.Errorf("%w: the area the flight sees crosses the antimeridian, which geodata build does not support", ErrInvalidBuildRequest)
+	}
+	return BoundingBox{
+		MinLatitude:  math.Min(margin.MinLatitude, view.MinLatitude),
+		MaxLatitude:  math.Max(margin.MaxLatitude, view.MaxLatitude),
+		MinLongitude: math.Min(margin.MinLongitude, view.MinLongitude),
+		MaxLongitude: math.Max(margin.MaxLongitude, view.MaxLongitude),
+	}, nil
+}
 
 // EnsureAreaWithinLimit refuses an area larger than a build makes data
 // for, with ErrInvalidBuildRequest, before anything is downloaded.
@@ -226,7 +274,7 @@ func (r GeoDataBuildRequest) EnsureAreaWithinLimit(area BoundingBox) error {
 	if width*height <= maxBuildAreaSquareKilometers {
 		return nil
 	}
-	return fmt.Errorf("%w: the area to build is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; use a smaller --margin or split the track",
+	return fmt.Errorf("%w: the area to build, the track with its margin and what the flight sees, is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; split the track",
 		ErrInvalidBuildRequest, width*height, width, height, maxBuildAreaSquareKilometers)
 }
 
@@ -315,6 +363,26 @@ func (r GeoDataBuildRequest) BaseMapOrigin(scenes []SatelliteScene) string {
 	}
 }
 
+// SurroundingsAttribution is the credit line of the surroundings map: the
+// satellite scenes, or for the map style the elevation the relief is
+// shaded from. No map features are drawn on it, so OpenStreetMap is not
+// credited there.
+func (r GeoDataBuildRequest) SurroundingsAttribution(scenes []SatelliteScene) string {
+	if r.Style == BuildStyleMap || len(scenes) == 0 {
+		return elevationAttribution
+	}
+	return "Contains modified Copernicus Sentinel data " + sceneYears(scenes)
+}
+
+// SurroundingsOrigin is the provenance recorded on the registered
+// surroundings map.
+func (r GeoDataBuildRequest) SurroundingsOrigin(scenes []SatelliteScene) string {
+	if r.Style == BuildStyleMap {
+		return "built by geodata build: Copernicus DEM GLO-30 hillshade (map surroundings)"
+	}
+	return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " (" + string(r.Style) + " surroundings)"
+}
+
 // ElevationOrigin is the provenance recorded on the registered elevation.
 func (r GeoDataBuildRequest) ElevationOrigin() string {
 	return "built by geodata build: " + elevationAttribution
@@ -324,13 +392,41 @@ func (r GeoDataBuildRequest) ElevationOrigin() string {
 const elevationAttribution = "Copernicus DEM GLO-30 © ESA/Copernicus/DLR/Airbus"
 
 // sceneList names the scenes with their dates: "S2A_... 2026-11-30", or two
-// of them separated by a comma when the imagery is a mosaic.
+// of them separated by a comma. A mosaic of more scenes is summed up
+// instead, "mosaic of 9 scenes, 2026-06-21 to 2026-10-16", so the origin
+// "geodata list" shows stays one readable line.
 func sceneList(scenes []SatelliteScene) string {
+	if len(scenes) > 2 {
+		first, last := sceneDates(scenes)
+		return fmt.Sprintf("mosaic of %d scenes, %s to %s", len(scenes), first.Format("2006-01-02"), last.Format("2006-01-02"))
+	}
 	named := make([]string, len(scenes))
 	for i, scene := range scenes {
 		named[i] = scene.ID + " " + scene.Date.Format("2006-01-02")
 	}
 	return strings.Join(named, ", ")
+}
+
+// SceneListing is how progress names the imagery being warped: the one
+// scene, or the scenes as sceneList sums them up.
+func SceneListing(scenes []SatelliteScene) string {
+	if len(scenes) == 1 {
+		return scenes[0].ID
+	}
+	return sceneList(scenes)
+}
+
+// sceneDates is the earliest and the latest date of the scenes.
+func sceneDates(scenes []SatelliteScene) (first, last time.Time) {
+	for i, scene := range scenes {
+		if i == 0 || scene.Date.Before(first) {
+			first = scene.Date
+		}
+		if i == 0 || scene.Date.After(last) {
+			last = scene.Date
+		}
+	}
+	return first, last
 }
 
 // sceneYears is the distinct years of the scenes, in order: "2026", or
@@ -376,11 +472,21 @@ type FootprintPolygon struct {
 	Holes [][]Coordinate
 }
 
+// maxMosaicScenes is the most scenes one build mosaics. A Sentinel-2
+// scene is about 110 by 110 km, so the largest area a build makes
+// (maxBuildAreaSquareKilometers, some 316 km on a side) takes three or
+// four of them on each side, more where the footprints are only strips.
+const maxMosaicScenes = 25
+
 // SelectScenes chooses the scenes to build the imagery of area from: the
 // least cloudy one whose footprint covers the whole area; failing that, two
 // complementary ones whose footprints together cover it, preferring the
-// least cloudy scenes; failing that, nil — the caller reports
-// ErrNoSceneFound. The given slice is left as it was.
+// least cloudy scenes; failing that, a mosaic of up to maxMosaicScenes,
+// chosen greedily — each step takes the scene that covers the most of what
+// is still uncovered, the less cloudy one on a tie — and returned least
+// cloudy first, so it paints over the others where they overlap; failing
+// that, nil — the caller reports ErrNoSceneFound. The given slice is left
+// as it was.
 //
 // Coverage is judged on the outline of each scene, not on its bounding
 // box: the box only pre-filters, and a scene whose box contains the area
@@ -408,56 +514,196 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 	}
 
 	// grids caches, per scene, which points of the coverage grid its
-	// outline holds, so the pair search does not test the same outline
-	// against the same points again and again.
-	grids := make([][]bool, len(ordered))
-	gridOf := func(i int) []bool {
+	// outline holds, so the pair and mosaic searches do not test the same
+	// outline against the same points again and again.
+	grid := newCoverageGrid(area)
+	grids := make([]coverageBits, len(ordered))
+	gridOf := func(i int) coverageBits {
 		if grids[i] == nil {
-			grids[i] = ordered[i].coverageGrid(area)
+			grids[i] = ordered[i].coverageBits(grid)
 		}
 		return grids[i]
 	}
 
 	for i, scene := range ordered {
-		if scene.Footprint.ContainsBox(area) && allCovered(gridOf(i)) {
+		if scene.Footprint.ContainsBox(area) && grid.allCovered(gridOf(i)) {
 			return []SatelliteScene{scene}
 		}
 	}
-	for i := 0; i < len(ordered); i++ {
-		for j := i + 1; j < len(ordered); j++ {
+	// Pairs are only looked for among the least cloudy scenes: a large
+	// area can bring hundreds of scenes, and trying every pair of them
+	// would take far longer than the mosaic that follows.
+	candidates := min(len(ordered), maxPairCandidates)
+	for i := 0; i < candidates; i++ {
+		for j := i + 1; j < candidates; j++ {
 			if !togetherCover(ordered[i].Footprint, ordered[j].Footprint, area) {
 				continue
 			}
-			if togetherCoverGrid(gridOf(i), gridOf(j)) {
+			if grid.togetherCovered(gridOf(i), gridOf(j)) {
 				return []SatelliteScene{ordered[i], ordered[j]}
 			}
 		}
 	}
-	return nil
+	return mosaicScenes(ordered, grid, gridOf)
 }
 
-// coverageGridIntervals is how many steps the coverage grid of an area is
-// cut into, on each axis: every grid point, the corners and edges of the
-// area included, has to fall inside the outline for the scene to cover the
-// area. The step is fine enough that a footprint edge crossing the area
-// leaves grid points outside — a gap narrower than one step of the grid
-// (under a hundred meters on a typical build area) is the most that can
-// slip through, at the very edge of the imagery.
-const coverageGridIntervals = 128
+// maxPairCandidates is how many of the least cloudy scenes SelectScenes
+// tries in pairs before it builds a mosaic.
+const maxPairCandidates = 50
 
-// coverageGrid says, for each point of the grid over area, whether the
-// outline of the scene holds it.
-func (s SatelliteScene) coverageGrid(area BoundingBox) []bool {
-	points := coverageGridIntervals + 1
-	grid := make([]bool, points*points)
-	for row := 0; row < points; row++ {
-		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/coverageGridIntervals
-		for column := 0; column < points; column++ {
-			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/coverageGridIntervals
-			grid[row*points+column] = s.coversPoint(latitude, longitude)
+// mosaicScenes is the greedy mosaic of SelectScenes: ordered is least
+// cloudy first, and gridOf says which points of grid each scene holds. It
+// is nil when maxMosaicScenes scenes still leave a point uncovered.
+func mosaicScenes(ordered []SatelliteScene, grid coverageGrid, gridOf func(int) coverageBits) []SatelliteScene {
+	covered := grid.empty()
+	var chosen []int
+	used := make([]bool, len(ordered))
+	for len(chosen) < maxMosaicScenes && !grid.allCovered(covered) {
+		best, bestGain := -1, 0
+		for i := range ordered {
+			if used[i] {
+				continue
+			}
+			// ordered is least cloudy first, so only a strictly larger gain
+			// takes the place of the scene already found
+			if gain := covered.gain(gridOf(i)); gain > bestGain {
+				best, bestGain = i, gain
+			}
+		}
+		if best < 0 {
+			return nil
+		}
+		used[best] = true
+		chosen = append(chosen, best)
+		covered.add(gridOf(best))
+	}
+	if !grid.allCovered(covered) {
+		return nil
+	}
+	sort.Ints(chosen)
+	mosaic := make([]SatelliteScene, len(chosen))
+	for i, index := range chosen {
+		mosaic[i] = ordered[index]
+	}
+	return mosaic
+}
+
+// The coverage grid of an area is cut into steps of about
+// coverageGridStepMeters on each axis, and every grid point, the corners
+// and edges of the area included, has to fall inside the outlines for the
+// scenes to cover the area. A footprint edge crossing the area leaves grid
+// points outside it, so the most that can slip through is a gap narrower
+// than one step, at the very edge of the imagery. The number of steps on
+// an axis is held between minCoverageGridIntervals, so a small area is
+// still tested closely, and maxCoverageGridIntervals, which bounds the
+// cost: at the largest area a build makes (about 316 km on a side) a step
+// is about 310 m.
+const (
+	coverageGridStepMeters   = 250
+	minCoverageGridIntervals = 128
+	maxCoverageGridIntervals = 1024
+)
+
+// coverageGrid is the grid of points coverage is tested on: rows+1 by
+// columns+1 points, evenly spread over area.
+type coverageGrid struct {
+	area          BoundingBox
+	rows, columns int
+}
+
+func newCoverageGrid(area BoundingBox) coverageGrid {
+	width, height := area.Extent()
+	intervals := func(kilometers float64) int {
+		n := int(math.Ceil(kilometers * 1000 / coverageGridStepMeters))
+		return min(maxCoverageGridIntervals, max(minCoverageGridIntervals, n))
+	}
+	return coverageGrid{area: area, rows: intervals(height), columns: intervals(width)}
+}
+
+func (g coverageGrid) points() int {
+	return (g.rows + 1) * (g.columns + 1)
+}
+
+// coverageBits says, one bit per point of a coverageGrid, which points are
+// held.
+type coverageBits []uint64
+
+func (g coverageGrid) empty() coverageBits {
+	return make(coverageBits, (g.points()+63)/64)
+}
+
+func (b coverageBits) set(point int) {
+	b[point/64] |= 1 << (point % 64)
+}
+
+// add marks as held every point other holds.
+func (b coverageBits) add(other coverageBits) {
+	for i := range b {
+		b[i] |= other[i]
+	}
+}
+
+// gain is how many points other holds that b does not.
+func (b coverageBits) gain(other coverageBits) int {
+	count := 0
+	for i := range b {
+		count += bits.OnesCount64(other[i] &^ b[i])
+	}
+	return count
+}
+
+// allCovered reports whether every point of the grid is held.
+func (g coverageGrid) allCovered(held coverageBits) bool {
+	return g.count(held, nil) == g.points()
+}
+
+// togetherCovered reports whether every point of the grid is held by at
+// least one of the two.
+func (g coverageGrid) togetherCovered(first, second coverageBits) bool {
+	return g.count(first, second) == g.points()
+}
+
+// count is how many points of the grid first, or second when not nil,
+// holds.
+func (g coverageGrid) count(first, second coverageBits) int {
+	count := 0
+	for i := range first {
+		word := first[i]
+		if second != nil {
+			word |= second[i]
+		}
+		count += bits.OnesCount64(word)
+	}
+	return count
+}
+
+// coverageBits says which points of grid the outline of the scene holds.
+// Only the rows and columns inside the scene's bounding box are tested
+// against the outline: most of a large area lies outside any one scene.
+func (s SatelliteScene) coverageBits(grid coverageGrid) coverageBits {
+	held := grid.empty()
+	area := grid.area
+	latitudeStep := (area.MaxLatitude - area.MinLatitude) / float64(grid.rows)
+	longitudeStep := (area.MaxLongitude - area.MinLongitude) / float64(grid.columns)
+	firstRow, lastRow, firstColumn, lastColumn := 0, grid.rows, 0, grid.columns
+	if s.Footprint != (BoundingBox{}) && !s.Footprint.CrossesAntimeridian && latitudeStep > 0 && longitudeStep > 0 {
+		// one step of slack on each side, so rounding never drops a point
+		// on the edge of the box
+		firstRow = max(firstRow, int(math.Floor((s.Footprint.MinLatitude-area.MinLatitude)/latitudeStep))-1)
+		lastRow = min(lastRow, int(math.Ceil((s.Footprint.MaxLatitude-area.MinLatitude)/latitudeStep))+1)
+		firstColumn = max(firstColumn, int(math.Floor((s.Footprint.MinLongitude-area.MinLongitude)/longitudeStep))-1)
+		lastColumn = min(lastColumn, int(math.Ceil((s.Footprint.MaxLongitude-area.MinLongitude)/longitudeStep))+1)
+	}
+	for row := firstRow; row <= lastRow; row++ {
+		latitude := area.MinLatitude + (area.MaxLatitude-area.MinLatitude)*float64(row)/float64(grid.rows)
+		for column := firstColumn; column <= lastColumn; column++ {
+			longitude := area.MinLongitude + (area.MaxLongitude-area.MinLongitude)*float64(column)/float64(grid.columns)
+			if s.coversPoint(latitude, longitude) {
+				held.set(row*(grid.columns+1) + column)
+			}
 		}
 	}
-	return grid
+	return held
 }
 
 // coversPoint reports whether the outline of the scene holds the point,
@@ -495,9 +741,6 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 	inside := false
 	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
 		from, to := ring[j], ring[i]
-		if onSegment(from, to, latitude, longitude) {
-			return true
-		}
 		if (from.Latitude > latitude) != (to.Latitude > latitude) {
 			crossing := from.Longitude +
 				(latitude-from.Latitude)/(to.Latitude-from.Latitude)*(to.Longitude-from.Longitude)
@@ -506,7 +749,17 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 			}
 		}
 	}
-	return inside
+	if inside {
+		return true
+	}
+	// the ray cast leaves the boundary to chance, so a point it puts
+	// outside is checked against every edge
+	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
+		if onSegment(ring[j], ring[i], latitude, longitude) {
+			return true
+		}
+	}
+	return false
 }
 
 // onSegment reports whether the point lies on the segment from–to, within
@@ -514,37 +767,18 @@ func ringContains(ring []Coordinate, latitude, longitude float64) bool {
 // the tolerance only has to absorb their rounding.
 func onSegment(from, to Coordinate, latitude, longitude float64) bool {
 	const tolerance = 1e-9 // degrees, about a tenth of a millimeter
+	// the box of the segment first: it is cheap, and rules out nearly
+	// every segment of a ring for any one point
+	if latitude < min(from.Latitude, to.Latitude)-tolerance ||
+		latitude > max(from.Latitude, to.Latitude)+tolerance ||
+		longitude < min(from.Longitude, to.Longitude)-tolerance ||
+		longitude > max(from.Longitude, to.Longitude)+tolerance {
+		return false
+	}
 	cross := (longitude-from.Longitude)*(to.Latitude-from.Latitude) -
 		(latitude-from.Latitude)*(to.Longitude-from.Longitude)
 	length := math.Hypot(to.Longitude-from.Longitude, to.Latitude-from.Latitude)
-	if length == 0 || math.Abs(cross)/length > tolerance {
-		return false
-	}
-	return latitude >= math.Min(from.Latitude, to.Latitude)-tolerance &&
-		latitude <= math.Max(from.Latitude, to.Latitude)+tolerance &&
-		longitude >= math.Min(from.Longitude, to.Longitude)-tolerance &&
-		longitude <= math.Max(from.Longitude, to.Longitude)+tolerance
-}
-
-// allCovered reports whether every point of the grid is covered.
-func allCovered(grid []bool) bool {
-	for _, covered := range grid {
-		if !covered {
-			return false
-		}
-	}
-	return true
-}
-
-// togetherCoverGrid reports whether every point of the grid is covered by
-// at least one of the two grids.
-func togetherCoverGrid(first, second []bool) bool {
-	for i := range first {
-		if !first[i] && !second[i] {
-			return false
-		}
-	}
-	return true
+	return length != 0 && math.Abs(cross)/length <= tolerance
 }
 
 // togetherCover reports whether two footprints together cover area. The
@@ -654,6 +888,7 @@ const (
 	BuildStageComposingBaseMap        BuildStage = "composing the base map"
 	BuildStageCroppingElevation       BuildStage = "cropping the elevation"
 	BuildStageRegistering             BuildStage = "registering"
+	BuildStagePlanningArea            BuildStage = "planning the area"
 )
 
 // GeoDataBuildProgress says which step of a build is starting, with a detail
@@ -673,10 +908,22 @@ type GeoDataBuildSummary struct {
 	Area  BoundingBox
 	Style BuildStyle
 
+	// DetailArea is the track grown by the margin: where the base map
+	// under the request's name is built, at the detail of before, and
+	// where the map features are drawn. Area holds it and everything the
+	// default flight sees.
+	DetailArea BoundingBox
+
 	Scenes []SatelliteScene
 
 	BaseMap    GeoDataSource
 	HasBaseMap bool
+
+	// The surroundings map, built when Area reaches beyond DetailArea, and
+	// the scenes its imagery came from.
+	SurroundingsScenes []SatelliteScene
+	Surroundings       GeoDataSource
+	HasSurroundings    bool
 
 	Elevation    GeoDataSource
 	HasElevation bool
@@ -684,17 +931,34 @@ type GeoDataBuildSummary struct {
 	Warnings []string
 }
 
-// BuildWarnings is what is worth warning about in a finished build: a scene
-// cloudier than a tenth of its area, and map features so sparse the area is
-// probably barely mapped. The satellite style draws no features, so it is
-// never warned about them.
-func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorFeature) []string {
-	var warnings []string
-	for _, scene := range scenes {
-		if scene.CloudCoverPercent > 10 {
-			warnings = append(warnings, fmt.Sprintf("scene %s has %.1f%% cloud cover", scene.ID, scene.CloudCoverPercent))
-		}
+// mosaicDateSpreadWarning is how far apart the earliest and the latest
+// scene of a mosaic may be before a warning says that seams between
+// seasons may show.
+const mosaicDateSpreadWarning = 90 * 24 * time.Hour
+
+// Registered is the names of what the build registered, in the order it
+// did: on a failure part way through, what stays registered.
+func (s GeoDataBuildSummary) Registered() []string {
+	var names []string
+	if s.HasElevation {
+		names = append(names, fmt.Sprintf("%q", s.Elevation.Name))
 	}
+	if s.HasBaseMap {
+		names = append(names, fmt.Sprintf("%q", s.BaseMap.Name))
+	}
+	if s.HasSurroundings {
+		names = append(names, fmt.Sprintf("%q", s.Surroundings.Name))
+	}
+	return names
+}
+
+// BuildWarnings is what is worth warning about in a finished build: a scene
+// cloudier than a tenth of its area (several of them in one warning), a
+// mosaic whose scenes are months apart, so seams between seasons may show,
+// and map features so sparse the area is probably barely mapped. The
+// satellite style draws no features, so it is never warned about them.
+func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorFeature) []string {
+	warnings := SceneWarnings(scenes)
 	if style != BuildStyleSatellite {
 		roads := 0
 		for _, feature := range features {
@@ -704,6 +968,36 @@ func BuildWarnings(style BuildStyle, scenes []SatelliteScene, features []VectorF
 		}
 		if roads < 20 {
 			warnings = append(warnings, fmt.Sprintf("only %d roads found in the area; OpenStreetMap coverage there may be sparse", roads))
+		}
+	}
+	return warnings
+}
+
+// SceneWarnings is what BuildWarnings says about the scenes alone.
+func SceneWarnings(scenes []SatelliteScene) []string {
+	var warnings []string
+	var cloudy []SatelliteScene
+	for _, scene := range scenes {
+		if scene.CloudCoverPercent > 10 {
+			cloudy = append(cloudy, scene)
+		}
+	}
+	switch len(cloudy) {
+	case 0:
+	case 1:
+		warnings = append(warnings, fmt.Sprintf("scene %s has %.1f%% cloud cover", cloudy[0].ID, cloudy[0].CloudCoverPercent))
+	default:
+		cloudiest := 0.0
+		for _, scene := range cloudy {
+			cloudiest = max(cloudiest, scene.CloudCoverPercent)
+		}
+		warnings = append(warnings, fmt.Sprintf("%d of the %d scenes have more than 10%% cloud cover, up to %.1f%%", len(cloudy), len(scenes), cloudiest))
+	}
+	if len(scenes) > 1 {
+		first, last := sceneDates(scenes)
+		if last.Sub(first) > mosaicDateSpreadWarning {
+			warnings = append(warnings, fmt.Sprintf("the mosaic mixes scenes from %s to %s; seams between seasons may show",
+				first.Format("2006-01-02"), last.Format("2006-01-02")))
 		}
 	}
 	return warnings

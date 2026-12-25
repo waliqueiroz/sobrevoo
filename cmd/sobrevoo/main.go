@@ -67,7 +67,18 @@ func run() int {
 	rasterProcessor := gdal.NewProcessor(cfg.CacheDirectory)
 	baseMapComposer := basemapcomposer.New()
 	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader,
-		sceneCatalog, vectorSource, rasterProcessor, baseMapComposer, workspace, cfg.DataDirectory)
+		application.GeoDataBuildDependencies{
+			SceneCatalog:    sceneCatalog,
+			VectorSource:    vectorSource,
+			RasterProcessor: rasterProcessor,
+			BaseMapComposer: baseMapComposer,
+			Workspace:       workspace,
+			DataDirectory:   cfg.DataDirectory,
+			// the build covers what "fly" sees with its own defaults
+			CameraPlanService: cameraPlanService,
+			DefaultPlan:       domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel),
+			SliceTuning:       domainSliceTuning(cfg.SliceTuning),
+		})
 
 	baseMapReader := basemapreader.NewMBTiles()
 	geoSliceExporter := zipfile.NewGeoSliceExporter()

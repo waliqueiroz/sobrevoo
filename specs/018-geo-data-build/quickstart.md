@@ -88,7 +88,7 @@ sv geodata build $TRACK --name pedalada --only base-map; echo "código: $?"
 # esperado: 63, nomeando o arquivo pedalada.mbtiles que já existe;
 # sem --force ele não é sobrescrito em silêncio
 
-# área acima do teto de 25.000 km²:
+# área acima do teto de 100.000 km²:
 sv geodata build $TRACK --name enorme --margin 200; echo "código: $?"
 # esperado: 59 (pedido inválido), dizendo o tamanho da área e o teto,
 # antes de qualquer download

@@ -23,10 +23,19 @@ const defaultEndpoint = "https://earth-search.aws.element84.com/v1/search"
 // collection is the STAC collection of Sentinel-2 level-2A scenes.
 const collection = "sentinel-2-l2a"
 
-// searchLimit is how many scenes one search asks for, least cloudy first:
-// far more than the one or two a build uses, so the choice among them is
-// the domain's (SelectScenes), not the catalog's page size.
-const searchLimit = 50
+// searchLimit is how many scenes one page of a search holds, and
+// maxSearchPages how many pages are read: the search follows the
+// catalog's next page until there is none, so the choice among the scenes
+// is the domain's (SelectScenes), not the catalog's page size. A large
+// area is a mosaic of a dozen or more Sentinel-2 tiles, each taken every
+// few days for the twelve months searched, and every one of those tiles
+// has to be in the answer for the mosaic to cover the area — a cut at one
+// page, least cloudy first, could leave out a cloudier tile entirely. The
+// page cap only bounds a catalog that never stops answering.
+const (
+	searchLimit    = 500
+	maxSearchPages = 20
+)
 
 // Catalog finds Sentinel-2 scenes in Earth Search. The zero value is not
 // usable; build one with NewCatalog.
@@ -77,9 +86,21 @@ type sortField struct {
 	Direction string `json:"direction"`
 }
 
-// searchResponse is the part of the STAC answer a build reads.
+// searchResponse is the part of the STAC answer a build reads: the scenes
+// of the page, and the link to the next page, if there is one.
 type searchResponse struct {
 	Features []feature `json:"features"`
+	Links    []link    `json:"links"`
+}
+
+// link is a STAC link. The next page of a search is a POST to the same
+// endpoint with the body the link gives, which repeats the search with a
+// token for where the page ends.
+type link struct {
+	Rel    string          `json:"rel"`
+	Href   string          `json:"href"`
+	Method string          `json:"method"`
+	Body   json.RawMessage `json:"body"`
 }
 
 type feature struct {
@@ -132,27 +153,51 @@ func (c Catalog) FindScenes(ctx context.Context, area domain.BoundingBox, maxClo
 		return nil, downloadFailed("building the scene search", err)
 	}
 
-	answer, err := c.search(ctx, body)
-	if err != nil {
-		return nil, err
-	}
-
-	var found searchResponse
-	if err := json.Unmarshal(answer, &found); err != nil {
-		if ctx.Err() != nil {
-			return nil, interrupted(ctx.Err())
-		}
-		return nil, downloadFailed("reading the scene search answer", err)
-	}
-
 	var scenes []domain.SatelliteScene
-	for _, candidate := range found.Features {
-		scene, ok := sceneOf(candidate)
-		if ok {
-			scenes = append(scenes, scene)
+	for page := 0; page < maxSearchPages; page++ {
+		answer, err := c.search(ctx, body)
+		if err != nil {
+			return nil, err
 		}
+
+		var found searchResponse
+		if err := json.Unmarshal(answer, &found); err != nil {
+			if ctx.Err() != nil {
+				return nil, interrupted(ctx.Err())
+			}
+			return nil, downloadFailed("reading the scene search answer", err)
+		}
+
+		for _, candidate := range found.Features {
+			scene, ok := sceneOf(candidate)
+			if ok {
+				scenes = append(scenes, scene)
+			}
+		}
+
+		next, ok := c.nextPage(found.Links)
+		if !ok || len(found.Features) == 0 {
+			break
+		}
+		body = next
 	}
 	return scenes, nil
+}
+
+// nextPage is the body that asks for the page after this one, when the
+// answer links one. Only a POST to this catalog's own endpoint is followed:
+// an address an answer gives is never asked otherwise.
+func (c Catalog) nextPage(links []link) ([]byte, bool) {
+	for _, candidate := range links {
+		if candidate.Rel != "next" {
+			continue
+		}
+		if candidate.Href != c.endpoint || (candidate.Method != "" && candidate.Method != http.MethodPost) || len(candidate.Body) == 0 {
+			return nil, false
+		}
+		return candidate.Body, true
+	}
+	return nil, false
 }
 
 // search asks the catalog, retrying once when it says it is busy: a 429, or
