@@ -141,13 +141,16 @@ func capitalize(s string) string {
 
 // formatGeoDataBuildSummary renders a domain.GeoDataBuildSummary as the
 // English, human-readable summary of a build: the area built for, the
-// satellite scene or scenes used, what was registered and where, and every
-// warning the build raised.
+// style and the satellite scene or scenes used when a base map was built,
+// what was registered and where, and every warning the build raised. A
+// build of only the elevation has no style to report.
 func formatGeoDataBuildSummary(summary domain.GeoDataBuildSummary) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Area: %s\n", formatBoundingBox(summary.Area))
-	fmt.Fprintf(&b, "Style: %s\n", summary.Style)
+	if summary.HasBaseMap {
+		fmt.Fprintf(&b, "Style: %s\n", summary.Style)
+	}
 	for _, scene := range summary.Scenes {
 		fmt.Fprintf(&b, "Scene: %s (%s, %.1f%% cloud)\n", scene.ID, scene.Date.Format("2006-01-02"), scene.CloudCoverPercent)
 	}

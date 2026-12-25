@@ -188,6 +188,7 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		assert.Contains(t, stdout, `Elevation registered as "itaquara-elevation"`)
 		assert.NotContains(t, stdout, "Base map registered")
 		assert.NotContains(t, stdout, "Scene:")
+		assert.NotContains(t, stdout, "Style:", "a build of only the elevation has no style to report")
 	})
 
 	t.Run("should fail with the generic code when the track file does not exist, without calling the service", func(t *testing.T) {
