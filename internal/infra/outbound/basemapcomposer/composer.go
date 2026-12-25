@@ -130,10 +130,23 @@ func readBaseImage(path string) (*image.RGBA, error) {
 	if err != nil {
 		return nil, failed("reading the base image "+path, err)
 	}
+	return canvasOf(decoded), nil
+}
+
+// canvasOf is the decoded base image as the RGBA canvas features are drawn
+// on. An opaque PNG — what the raster processor writes — already decodes
+// to an *image.RGBA anchored at the origin, and it is used as it stands:
+// the canvas can be 10000 by 10000, and copying it would double the memory
+// of the largest step of the build for nothing. Anything else is copied
+// into a fresh canvas at the origin.
+func canvasOf(decoded image.Image) *image.RGBA {
+	if canvas, ok := decoded.(*image.RGBA); ok && canvas.Bounds().Min == (image.Point{}) {
+		return canvas
+	}
 	bounds := decoded.Bounds()
 	canvas := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
 	draw.Draw(canvas, canvas.Bounds(), decoded, bounds.Min, draw.Src)
-	return canvas, nil
+	return canvas
 }
 
 // tintHillshade turns the grayscale shading of the map style into tinted

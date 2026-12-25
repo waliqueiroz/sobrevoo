@@ -54,6 +54,15 @@ func halve(source *image.RGBA) *image.RGBA {
 	return halved
 }
 
+// pyramidLevel is the level to sample a tile boxWidth canvas pixels wide
+// from: the coarsest level whose pixels are still no coarser than the
+// tile's own, held to the levels there are. Floor, not round: a level one
+// step too coarse has already averaged away detail the tile could show.
+func pyramidLevel(boxWidth float64, levels int) int {
+	level := int(math.Floor(math.Log2(boxWidth / tileSize)))
+	return min(levels-1, max(0, level))
+}
+
 // tilePNG cuts the tile (zoom, x, y) of the XYZ scheme out of the canvas
 // and encodes it as a PNG. The part of a tile reaching past the canvas —
 // the declared bounds are the tiles' extent, a little wider than the area —
@@ -70,10 +79,11 @@ func (p pyramid) tilePNG(projection projection, zoom, x, y int) ([]byte, error) 
 	boxWidth := size / (projection.east - projection.west) * float64(projection.width)
 	boxHeight := size / (projection.north - projection.south) * float64(projection.height)
 
-	// Sample from the pyramid level whose pixels are closest to the tile's:
-	// each halving doubles the ground a pixel covers.
-	level := int(math.Round(math.Log2(boxWidth / tileSize)))
-	level = min(len(p.levels)-1, max(0, level))
+	// Sample from the pyramid level whose pixels are closest to the tile's
+	// without being coarser than them: each halving doubles the ground a
+	// pixel covers, and rounding up would sample a level up to twice as
+	// coarse as the tile, blurring detail the canvas has.
+	level := pyramidLevel(boxWidth, len(p.levels))
 	source := p.levels[level]
 	scale := float64(int(1) << level)
 

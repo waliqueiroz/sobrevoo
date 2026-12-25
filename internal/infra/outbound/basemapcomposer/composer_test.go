@@ -387,3 +387,67 @@ func Test_topZoom(t *testing.T) {
 		assert.Equal(t, 11, topZoom(projection{resolution: 1000}))
 	})
 }
+
+func Test_canvasOf(t *testing.T) {
+	t.Run("should use an RGBA image anchored at the origin as it stands, without copying", func(t *testing.T) {
+		// given
+		decoded := image.NewRGBA(image.Rect(0, 0, 4, 3))
+
+		// when
+		canvas := canvasOf(decoded)
+
+		// then
+		assert.Same(t, decoded, canvas)
+	})
+
+	t.Run("should copy an image that is not RGBA into a fresh canvas", func(t *testing.T) {
+		// given
+		decoded := image.NewNRGBA(image.Rect(0, 0, 4, 3))
+		decoded.SetNRGBA(1, 1, color.NRGBA{10, 20, 30, 255})
+
+		// when
+		canvas := canvasOf(decoded)
+
+		// then
+		assert.Equal(t, image.Rect(0, 0, 4, 3), canvas.Bounds())
+		assert.Equal(t, color.RGBA{10, 20, 30, 255}, canvas.RGBAAt(1, 1))
+	})
+
+	t.Run("should copy an RGBA image anchored away from the origin", func(t *testing.T) {
+		// given
+		decoded := image.NewRGBA(image.Rect(2, 2, 6, 5))
+		decoded.SetRGBA(3, 3, color.RGBA{10, 20, 30, 255})
+
+		// when
+		canvas := canvasOf(decoded)
+
+		// then
+		assert.NotSame(t, decoded, canvas)
+		assert.Equal(t, image.Rect(0, 0, 4, 3), canvas.Bounds())
+		assert.Equal(t, color.RGBA{10, 20, 30, 255}, canvas.RGBAAt(1, 1))
+	})
+}
+
+func Test_pyramidLevel(t *testing.T) {
+	t.Run("should sample the canvas itself for a tile no wider than a tile", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 0, pyramidLevel(200, 5))
+	})
+
+	t.Run("should sample a level no coarser than the tile, never rounding up", func(t *testing.T) {
+		// given a tile box 2.9 tiles wide: level 1 pixels cover 2 canvas
+		// pixels, level 2 would cover 4 — coarser than the tile's own
+		// when / then
+		assert.Equal(t, 1, pyramidLevel(2.9*tileSize, 5))
+	})
+
+	t.Run("should sample the exact level of a tile box a whole number of halvings wide", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 2, pyramidLevel(4*tileSize, 5))
+	})
+
+	t.Run("should not go past the coarsest level there is", func(t *testing.T) {
+		// given / when / then
+		assert.Equal(t, 2, pyramidLevel(64*tileSize, 3))
+	})
+}
