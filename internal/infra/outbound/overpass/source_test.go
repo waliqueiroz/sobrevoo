@@ -141,9 +141,65 @@ func Test_Source_Features(t *testing.T) {
 		assert.Contains(t, query, "way[highway](-13.5100000,-39.9950000,-13.3850000,-39.8780000);")
 		assert.Contains(t, query, "way[waterway](")
 		assert.Contains(t, query, "way[natural=water](")
+		assert.Contains(t, query, "relation[natural=water](")
 		assert.Contains(t, query, "node[place](")
 		assert.Contains(t, query, "out geom;")
 		assert.Equal(t, "sobrevoo/geodata-build", fake.agents[0])
+	})
+
+	t.Run("should assemble the outer ring of a water relation from its member ways", func(t *testing.T) {
+		// given a lake mapped as a multipolygon relation: its outer ring
+		// split over two ways, out of order and one of them reversed, an
+		// inner ring (an island) and a relation that is not water
+		_, source := serveOverpass(t, answerWith(http.StatusOK, `{
+			"version": 0.6,
+			"elements": [
+				{
+					"type": "relation", "id": 10,
+					"tags": {"natural": "water", "type": "multipolygon", "name": "Lagoa"},
+					"members": [
+						{"type": "way", "ref": 11, "role": "outer", "geometry": [
+							{"lat": -13.46, "lon": -39.94}, {"lat": -13.46, "lon": -39.96}, {"lat": -13.48, "lon": -39.96}
+						]},
+						{"type": "way", "ref": 12, "role": "outer", "geometry": [
+							{"lat": -13.48, "lon": -39.96}, {"lat": -13.48, "lon": -39.94}, {"lat": -13.46, "lon": -39.94}
+						]},
+						{"type": "way", "ref": 13, "role": "inner", "geometry": [
+							{"lat": -13.47, "lon": -39.955}, {"lat": -13.47, "lon": -39.945}, {"lat": -13.47, "lon": -39.955}
+						]}
+					]
+				},
+				{
+					"type": "relation", "id": 20,
+					"tags": {"boundary": "administrative", "type": "multipolygon"},
+					"members": [
+						{"type": "way", "ref": 21, "role": "outer", "geometry": [
+							{"lat": -13.50, "lon": -39.99}, {"lat": -13.50, "lon": -39.90}, {"lat": -13.50, "lon": -39.99}
+						]}
+					]
+				}
+			]
+		}`))
+
+		// when
+		features, err := source.Features(context.Background(), testArea)
+
+		// then one closed water feature, the stitched outer ring; the
+		// island and the boundary relation are not drawn
+		require.NoError(t, err)
+		require.Len(t, features, 1)
+		assert.Equal(t, domain.VectorFeature{
+			Kind:  domain.FeatureKindWater,
+			Class: "water",
+			Points: []domain.Coordinate{
+				{Latitude: -13.46, Longitude: -39.94},
+				{Latitude: -13.46, Longitude: -39.96},
+				{Latitude: -13.48, Longitude: -39.96},
+				{Latitude: -13.48, Longitude: -39.94},
+				{Latitude: -13.46, Longitude: -39.94},
+			},
+			Closed: true,
+		}, features[0])
 	})
 
 	t.Run("should answer the same area from the cache without asking again", func(t *testing.T) {

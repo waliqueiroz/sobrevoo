@@ -459,3 +459,9 @@ o aviso no resumo, com o comando terminando em sucesso.
   conhecida, fora desta etapa: o inspetor de arquivos registrados à mão
   ainda não respeita `RasterPixelIsPoint`, então um GeoTIFF `PixelIsPoint`
   registrado manualmente pode ter a extensão lida meio pixel deslocada.
+- Corpos de água mapeados no OpenStreetMap como relação
+  (`relation[natural=water]`, o caso comum de lago e rio largo) são
+  desenhados pelos seus anéis externos, costurados dos segmentos membros.
+  Limitação conhecida: os anéis internos (ilhas) não são recortados — o
+  modelo de feição desenhada não tem buracos —, então uma ilha num lago
+  sai pintada como água.

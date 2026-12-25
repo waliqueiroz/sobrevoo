@@ -70,6 +70,15 @@ type element struct {
 	Latitude  float64           `json:"lat"`
 	Longitude float64           `json:"lon"`
 	Geometry  []geometryPoint   `json:"geometry"`
+	Members   []member          `json:"members"`
+}
+
+// member is one member of a relation, with the geometry "out geom" inlines
+// for a way member.
+type member struct {
+	Type     string          `json:"type"`
+	Role     string          `json:"role"`
+	Geometry []geometryPoint `json:"geometry"`
 }
 
 type geometryPoint struct {
@@ -101,7 +110,10 @@ func (s Source) Features(ctx context.Context, area domain.BoundingBox) ([]domain
 
 // query is the Overpass QL for the features a build draws: every road,
 // every waterway, every body of water, and every named place, with the
-// geometry of the ways inline.
+// geometry of the ways inline. A body of water is asked as a way and as a
+// relation: a lake or a wide river is often a multipolygon relation whose
+// member ways carry no water tag of their own, and asking only ways would
+// leave it off the map.
 func query(area domain.BoundingBox) string {
 	bbox := fmt.Sprintf("%.7f,%.7f,%.7f,%.7f",
 		area.MinLatitude, area.MinLongitude, area.MaxLatitude, area.MaxLongitude)
@@ -109,6 +121,7 @@ func query(area domain.BoundingBox) string {
 		"way[highway](" + bbox + ");" +
 		"way[waterway](" + bbox + ");" +
 		"way[natural=water](" + bbox + ");" +
+		"relation[natural=water](" + bbox + ");" +
 		"node[place](" + bbox + ");" +
 		");out geom;"
 }
@@ -184,8 +197,11 @@ func decode(body []byte) (answer, error) {
 
 // featuresOf is the domain features of an answer: roads by their highway
 // class, water by its waterway class (a body of water is class "water"),
-// and named places as single points. A way without a usable geometry and a
-// place without a name are left out — neither could be drawn.
+// and named places as single points. A body of water mapped as a relation
+// contributes one feature per outer ring of it; its inner rings (islands)
+// are not cut out — the feature model has no holes, so an island in a lake
+// is painted as water. A way without a usable geometry and a place
+// without a name are left out — neither could be drawn.
 func featuresOf(decoded answer) []domain.VectorFeature {
 	var features []domain.VectorFeature
 	for _, candidate := range decoded.Elements {
@@ -202,6 +218,18 @@ func featuresOf(decoded answer) []domain.VectorFeature {
 				Points: points,
 				Closed: len(points) > 3 && points[0] == points[len(points)-1],
 			})
+		case "relation":
+			if candidate.Tags["natural"] != "water" {
+				continue
+			}
+			for _, ring := range outerRings(candidate.Members) {
+				features = append(features, domain.VectorFeature{
+					Kind:   domain.FeatureKindWater,
+					Class:  "water",
+					Points: ring,
+					Closed: len(ring) > 3 && ring[0] == ring[len(ring)-1],
+				})
+			}
 		case "node":
 			place, isPlace := candidate.Tags["place"]
 			name := candidate.Tags["name"]
@@ -234,6 +262,75 @@ func wayKind(tags map[string]string) (domain.FeatureKind, string, bool) {
 	return "", "", false
 }
 
+// outerRings assembles the outer rings of a water relation from its way
+// members. A member with no role counts as outer, as the multipolygon
+// convention has it. One ring is often split over several ways, in no
+// promised order or direction, so the segments are stitched end to end —
+// segments of one ring share their end nodes, and so their coordinates,
+// exactly. A ring that does not close (incomplete data) is returned as it
+// stands, to be drawn as a line instead of a filled body.
+func outerRings(members []member) [][]domain.Coordinate {
+	var segments [][]domain.Coordinate
+	for _, candidate := range members {
+		if candidate.Type != "way" || (candidate.Role != "outer" && candidate.Role != "") {
+			continue
+		}
+		if points := pointsOf(candidate.Geometry); len(points) >= 2 {
+			segments = append(segments, points)
+		}
+	}
+
+	var rings [][]domain.Coordinate
+	for len(segments) > 0 {
+		ring := segments[0]
+		segments = segments[1:]
+		for ring[0] != ring[len(ring)-1] {
+			joined := false
+			for i, segment := range segments {
+				extended, ok := extend(ring, segment)
+				if !ok {
+					continue
+				}
+				ring = extended
+				segments = append(segments[:i], segments[i+1:]...)
+				joined = true
+				break
+			}
+			if !joined {
+				break
+			}
+		}
+		rings = append(rings, ring)
+	}
+	return rings
+}
+
+// extend joins segment onto either end of ring, turning it around when it
+// runs the other way, and says whether it joined at all. The shared end
+// point is kept once.
+func extend(ring, segment []domain.Coordinate) ([]domain.Coordinate, bool) {
+	first, last := ring[0], ring[len(ring)-1]
+	switch {
+	case segment[0] == last:
+		return append(ring, segment[1:]...), true
+	case segment[len(segment)-1] == last:
+		return append(ring, reversed(segment[:len(segment)-1])...), true
+	case segment[len(segment)-1] == first:
+		return append(segment[:len(segment)-1], ring...), true
+	case segment[0] == first:
+		return append(reversed(segment[1:]), ring...), true
+	}
+	return ring, false
+}
+
+func reversed(points []domain.Coordinate) []domain.Coordinate {
+	turned := make([]domain.Coordinate, len(points))
+	for i, point := range points {
+		turned[len(points)-1-i] = point
+	}
+	return turned
+}
+
 func pointsOf(geometry []geometryPoint) []domain.Coordinate {
 	points := make([]domain.Coordinate, len(geometry))
 	for i, point := range geometry {
@@ -244,12 +341,14 @@ func pointsOf(geometry []geometryPoint) []domain.Coordinate {
 
 // cachePath is where the answer for area is kept: a hash of the area
 // rounded to four decimal places (about ten meters), so areas that differ
-// only in their last digits share one answer.
+// only in their last digits share one answer. The version in the name is
+// the version of the query: an answer cached by an older query — one that
+// did not ask for water relations, say — must not answer for this one.
 func (s Source) cachePath(area domain.BoundingBox) string {
 	key := fmt.Sprintf("%.4f,%.4f,%.4f,%.4f",
 		area.MinLatitude, area.MinLongitude, area.MaxLatitude, area.MaxLongitude)
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(s.cacheDirectory, "overpass-"+hex.EncodeToString(sum[:])+".json")
+	return filepath.Join(s.cacheDirectory, "overpass-v2-"+hex.EncodeToString(sum[:])+".json")
 }
 
 // readCache is the cached answer for area, when there is a readable one. A
