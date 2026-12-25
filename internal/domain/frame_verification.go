@@ -34,6 +34,13 @@ const (
 // (ErrFrameSequenceInvalid); and whether each is a whole image
 // (ErrFrameFileInvalid). Each message says exactly what is wrong.
 func (d FrameDirectory) Verify(plan CameraPlan) (Resolution, error) {
+	return d.VerifyCount(plan, len(plan.Frames))
+}
+
+// VerifyCount is Verify for a set of frameCount frames drawn from plan —
+// more than the plan's own when photo pauses inserted frozen frames
+// (019-track-photos).
+func (d FrameDirectory) VerifyCount(plan CameraPlan, frameCount int) (Resolution, error) {
 	var ours, foreign []FrameFile
 	for _, file := range d.Files {
 		if file.Ours {
@@ -56,7 +63,7 @@ func (d FrameDirectory) Verify(plan CameraPlan) (Resolution, error) {
 	if err := verifySingleSet(ours); err != nil {
 		return Resolution{}, err
 	}
-	if err := verifyNumbering(ours, foreign, len(plan.Frames)); err != nil {
+	if err := verifyNumbering(ours, foreign, frameCount); err != nil {
 		return Resolution{}, err
 	}
 	if err := verifyWhole(ours); err != nil {

@@ -123,27 +123,27 @@ func Test_CameraPlanReader_Read(t *testing.T) {
 
 	t.Run("should refuse a format version it does not know, saying which it found and which it accepts", func(t *testing.T) {
 		// given
-		path := writePlanFile(t, helper.PlanFileWithVersion(4))
+		path := writePlanFile(t, helper.PlanFileWithVersion(5))
 
 		// when
 		_, err := jsonfile.NewCameraPlanReader().Read(path)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrPlanFormatVersionUnsupported)
-		assert.ErrorContains(t, err, "found 4, accepted: 3")
+		assert.ErrorContains(t, err, "found 5, accepted: 4")
 	})
 
 	t.Run("should refuse a plan of the previous format version, telling the user to generate it again", func(t *testing.T) {
-		// given: a plan made before this stage, without the per-frame
-		// marker speed (014-speed-overlay-block FR-013)
-		path := writePlanFile(t, helper.PlanFileWithVersion(2))
+		// given: a plan made before this stage, without the activity
+		// start (019-track-photos)
+		path := writePlanFile(t, helper.PlanFileWithVersion(3))
 
 		// when
 		_, err := jsonfile.NewCameraPlanReader().Read(path)
 
 		// then
 		require.ErrorIs(t, err, domain.ErrPlanFormatVersionUnsupported)
-		assert.ErrorContains(t, err, "found 2, accepted: 3")
+		assert.ErrorContains(t, err, "found 3, accepted: 4")
 		assert.ErrorContains(t, err, "generate the plan again")
 	})
 
@@ -158,7 +158,7 @@ func Test_CameraPlanReader_Read(t *testing.T) {
 
 		// then
 		require.ErrorIs(t, err, domain.ErrPlanFormatVersionUnsupported)
-		assert.ErrorContains(t, err, "found 1, accepted: 3")
+		assert.ErrorContains(t, err, "found 1, accepted: 4")
 		assert.ErrorContains(t, err, "generate the plan again")
 	})
 

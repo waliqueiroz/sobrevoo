@@ -13,12 +13,13 @@ import (
 // planFormatVersion is the version of the exported plan file format
 // (specs/003-camera-path-planning/contracts/plan-file.md,
 // specs/009-frame-overlays/contracts/plan-file-v2.md,
-// specs/014-speed-overlay-block/contracts/plan-file-v3.md). It changes when a
+// specs/014-speed-overlay-block/contracts/plan-file-v3.md,
+// specs/019-track-photos/contracts/plan-file-v4.md). It changes when a
 // field is removed, changes meaning, or — as versions 2 and 3 do — becomes
 // required where no earlier version wrote it, so an old file is refused as
 // an unsupported version instead of being read as if the new fields were
 // simply absent.
-const planFormatVersion = 3
+const planFormatVersion = 4
 
 // number is a JSON number printed with a fixed maximum number of decimal
 // places and no trailing zeros, so the same value always produces the same
@@ -77,6 +78,10 @@ type summaryFile struct {
 	TimeFallbackReason string     `json:"time_fallback_reason"`
 	SmoothedSpans      []spanFile `json:"smoothed_spans"`
 	ElevationAvailable bool       `json:"elevation_available"`
+
+	// ActivityStart is the absolute instant the activity began, RFC 3339,
+	// or null when the time reference is distance (019-track-photos).
+	ActivityStart *string `json:"activity_start"`
 }
 
 type cameraFile struct {
@@ -127,6 +132,12 @@ func encodePlan(plan domain.CameraPlan) ([]byte, error) {
 		return nil, err
 	}
 
+	var activityStart *string
+	if plan.ActivityStart != nil {
+		text := plan.ActivityStart.UTC().Format(time.RFC3339Nano)
+		activityStart = &text
+	}
+
 	spans := make([]spanFile, len(plan.Summary.SmoothedSpans))
 	for i, span := range plan.Summary.SmoothedSpans {
 		spans[i] = spanFile{seconds(span.Start), seconds(span.End), string(span.Quantity)}
@@ -142,6 +153,7 @@ func encodePlan(plan domain.CameraPlan) ([]byte, error) {
 		TimeFallbackReason: plan.TimeFallbackReason,
 		SmoothedSpans:      spans,
 		ElevationAvailable: plan.ElevationAvailable,
+		ActivityStart:      activityStart,
 	}, "  ", "  ")
 	if err != nil {
 		return nil, err

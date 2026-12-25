@@ -51,6 +51,19 @@ type VideoRequest struct {
 	Output    string
 	Quality   VideoQuality
 	Overwrite bool
+
+	// FrameCount is how many frames the video joins: zero means the
+	// plan's own frames; more, when photo pauses inserted frozen frames
+	// into the set (019-track-photos).
+	FrameCount int
+}
+
+// Frames is the count Assemble joins for plan under this request.
+func (r VideoRequest) Frames(plan CameraPlan) int {
+	if r.FrameCount > 0 {
+		return r.FrameCount
+	}
+	return len(plan.Frames)
 }
 
 // VideoProgress says how far the encoding got: Done frames of Total are encoded,

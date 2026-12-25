@@ -42,6 +42,15 @@ type FlightRequest struct {
 	// Overwrite allows replacing an existing video at Output, and a
 	// plan/slice/frames under Keep that belong to another set.
 	Overwrite bool
+
+	// Photos are the files and directories of photos taken along the
+	// track (019-track-photos); empty means no photos, and the video is
+	// exactly the one drawn before that stage.
+	Photos []string
+
+	// PhotoConfig is how the photos are shown: overlay by default, pause
+	// when asked.
+	PhotoConfig PhotoConfig
 }
 
 // FlightStage is one of the five stages a single-command run goes through, in
@@ -120,4 +129,9 @@ type FlightSummary struct {
 
 	// Interrupted is true when the user interrupted the run.
 	Interrupted bool
+
+	// PhotosPlaced is how many photos were matched to the track, and
+	// PhotoWarnings the ones left out, each with its reason.
+	PhotosPlaced  int
+	PhotoWarnings []PhotoWarning
 }

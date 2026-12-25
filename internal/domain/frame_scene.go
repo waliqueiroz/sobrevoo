@@ -23,6 +23,11 @@ type Scene struct {
 	appearance    Appearance
 	overlayConfig OverlayConfig
 
+	// photos is the photo set drawn on the frames — pins on the trail and
+	// cards over the flight (019-track-photos); empty draws exactly the
+	// frames drawn before that stage.
+	photos PhotoSet
+
 	// face rasterizes the screen overlay's text (frame_screen_overlay.go),
 	// built once here and reused by every Render of this Scene — the same
 	// pixel size is used for every frame of one drawing, so every glyph it
@@ -56,6 +61,16 @@ func NewScene(slice GeoSlice, decoder TileDecoder, tuning RenderTuning, appearan
 	return scene, nil
 }
 
+// NewSceneWithPhotos is NewScene for a drawing that also shows photos.
+func NewSceneWithPhotos(slice GeoSlice, decoder TileDecoder, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos PhotoSet) (*Scene, error) {
+	scene, err := NewScene(slice, decoder, tuning, appearance, overlay)
+	if err != nil {
+		return nil, err
+	}
+	scene.photos = photos
+	return scene, nil
+}
+
 // place puts the terrain on the plane of a frame.
 func (s *Scene) place(plane framePlane) terrain {
 	ground := make(terrain, len(s.surfaces))
@@ -74,6 +89,15 @@ func (s *Scene) place(plane framePlane) terrain {
 // The drawing stops when ctx is done and returns its error; a tile that is not
 // an image fails it with ErrSliceFileInvalid.
 func (s *Scene) Render(ctx context.Context, plan CameraPlan, index int, resolution Resolution) (FrameImage, FrameStats, error) {
+	return s.RenderOutput(ctx, plan, OutputFrame{PlanIndex: index}, resolution)
+}
+
+// RenderOutput draws one frame of the finished video: the plan frame
+// output.PlanIndex, with the photo pins on the trail and, when output.Card
+// is set, that photo's card over the flight (019-track-photos). Without
+// photos in the scene it is exactly Render.
+func (s *Scene) RenderOutput(ctx context.Context, plan CameraPlan, output OutputFrame, resolution Resolution) (FrameImage, FrameStats, error) {
+	index := output.PlanIndex
 	if index < 0 || index >= len(plan.Frames) {
 		return FrameImage{}, FrameStats{}, fmt.Errorf("%w: frame %d, the plan has frames 0 to %d", ErrFrameOutOfRange, index, len(plan.Frames)-1)
 	}
@@ -103,7 +127,19 @@ func (s *Scene) Render(ctx context.Context, plan CameraPlan, index int, resoluti
 	over.drawTrail(trail)
 	over.drawMarker(trail[index])
 
+	highlighted := -1
+	if output.Card != nil {
+		highlighted = output.Card.PhotoIndex
+	}
+	if !s.photos.Empty() {
+		s.drawPhotoPins(over, ground, plane, s.photos, highlighted)
+	}
+
 	screenOverlay{image: image, config: s.overlayConfig, appearance: s.appearance, face: s.face}.draw(plan, index)
+
+	if output.Card != nil && highlighted >= 0 && highlighted < len(s.photos.Placed) {
+		s.drawPhotoCard(image, s.photos.Placed[highlighted].Photo, output.Card.Alpha, output.Card.Scale)
+	}
 
 	return image, stats, nil
 }

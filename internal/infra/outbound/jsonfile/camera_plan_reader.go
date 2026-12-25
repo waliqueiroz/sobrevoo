@@ -50,6 +50,7 @@ type readSummary struct {
 	TimeFallbackReason string     `json:"time_fallback_reason"`
 	SmoothedSpans      []readSpan `json:"smoothed_spans"`
 	ElevationAvailable *bool      `json:"elevation_available"`
+	ActivityStart      *string    `json:"activity_start"`
 }
 
 type readCamera struct {
@@ -191,7 +192,7 @@ func (CameraPlanReader) Read(path string) (domain.CameraPlan, error) {
 		Aspect:         aspect,
 	}
 
-	return domain.NewCameraPlan(
+	plan := domain.NewCameraPlan(
 		parameters,
 		domain.DurationMode(file.Summary.DurationMode),
 		domain.TimeReference(file.Summary.TimeReference),
@@ -199,7 +200,15 @@ func (CameraPlanReader) Read(path string) (domain.CameraPlan, error) {
 		frames,
 		spans,
 		*file.Summary.ElevationAvailable,
-	), nil
+	)
+	if file.Summary.ActivityStart != nil {
+		start, err := time.Parse(time.RFC3339Nano, *file.Summary.ActivityStart)
+		if err != nil {
+			return domain.CameraPlan{}, invalidPlanFile("summary.activity_start: %v", err)
+		}
+		plan.ActivityStart = &start
+	}
+	return plan, nil
 }
 
 func invalidPlanFile(format string, args ...any) error {

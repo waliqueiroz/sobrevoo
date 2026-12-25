@@ -107,7 +107,12 @@ func (t TreatedTrack) PlanCamera(parameters PlanParameters, tuning CameraTuning)
 		frames[i] = planner.frame(i, phase, view, marker, distance)
 	}
 
-	return NewCameraPlan(parameters, mode, timeline.Reference, timeline.FallbackReason, frames, spans, elevationAvailable), nil
+	plan := NewCameraPlan(parameters, mode, timeline.Reference, timeline.FallbackReason, frames, spans, elevationAvailable)
+	if timeline.Reference == TimeReferenceClock && len(t.Cleaned.Points) > 0 && t.Cleaned.Points[0].Time != nil {
+		start := *t.Cleaned.Points[0].Time
+		plan.ActivityStart = &start
+	}
+	return plan, nil
 }
 
 // cameraPlanner holds what planning a camera flight needs while it runs.

@@ -68,9 +68,9 @@ type FrameMark struct {
 // NewFrameMark is the mark of the frames of plan drawn from slice at
 // resolution, with appearance and overlay: the set they belong to and the
 // identification of the plan.
-func NewFrameMark(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig) FrameMark {
+func NewFrameMark(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos ...PhotoSet) FrameMark {
 	return FrameMark{
-		SetID:  NewFrameSetID(plan, slice, resolution, tuning, appearance, overlay),
+		SetID:  NewFrameSetID(plan, slice, resolution, tuning, appearance, overlay, photos...),
 		PlanID: plan.ID(),
 	}
 }
@@ -85,11 +85,11 @@ type FrameSetID string
 // NewFrameSetID is the SHA-256, in lowercase hexadecimal, of the plan's ID,
 // the slice's ContentID, the resolution, the tuning's fingerprint, the
 // appearance's fingerprint, the overlay's fingerprint and RenderVersion.
-func NewFrameSetID(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig) FrameSetID {
-	return newFrameSetID(RenderVersion, plan, slice, resolution, tuning, appearance, overlay)
+func NewFrameSetID(plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos ...PhotoSet) FrameSetID {
+	return newFrameSetID(RenderVersion, plan, slice, resolution, tuning, appearance, overlay, photos...)
 }
 
-func newFrameSetID(version int, plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig) FrameSetID {
+func newFrameSetID(version int, plan CameraPlan, slice GeoSlice, resolution Resolution, tuning RenderTuning, appearance Appearance, overlay OverlayConfig, photos ...PhotoSet) FrameSetID {
 	hash := sha256.New()
 	writeText := func(text string) {
 		var size [8]byte
@@ -107,6 +107,13 @@ func newFrameSetID(version int, plan CameraPlan, slice GeoSlice, resolution Reso
 	writeText(tuning.Fingerprint())
 	writeText(appearance.Fingerprint())
 	writeText(overlay.Fingerprint())
+	// Photos join the identity only when there are some, so a set drawn
+	// without them keeps the identification it always had (019-track-photos).
+	for _, set := range photos {
+		if fingerprint := set.Fingerprint(); fingerprint != "" {
+			writeText(fingerprint)
+		}
+	}
 
 	return FrameSetID(hex.EncodeToString(hash.Sum(nil)))
 }
@@ -168,6 +175,12 @@ type SingleFrameRequest struct {
 	Appearance Appearance
 	Overlay    OverlayConfig
 	Overwrite  bool
+
+	// Photos is the photo set drawn on the frame (019-track-photos); the
+	// card shown is the overlay schedule's state at Number, whatever the
+	// configured mode — a pause is a property of a sequence, not of one
+	// frame.
+	Photos PhotoSet
 }
 
 // FrameSetRequest asks for the frames of a plan in a directory.
@@ -177,6 +190,11 @@ type FrameSetRequest struct {
 	Appearance Appearance
 	Overlay    OverlayConfig
 	Overwrite  bool
+
+	// Photos is the photo set drawn on the frames (019-track-photos). In
+	// pause mode the set has more frames than the plan — the frozen
+	// instants — numbered in output order.
+	Photos PhotoSet
 }
 
 // FrameFile is a file of a directory that is named like a frame.

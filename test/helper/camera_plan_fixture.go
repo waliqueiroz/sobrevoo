@@ -91,7 +91,7 @@ func planDocument(spec PlanFileSpec) map[string]any {
 	}
 
 	return map[string]any{
-		"format_version": 3,
+		"format_version": 4,
 		"parameters":     parameters,
 		"summary": map[string]any{
 			"duration_s":           spec.DurationSeconds,
