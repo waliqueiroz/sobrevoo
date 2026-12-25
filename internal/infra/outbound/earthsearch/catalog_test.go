@@ -36,7 +36,44 @@ func catalogServing(t *testing.T, status int, body string) (Catalog, *[]byte) {
 	catalog := NewCatalog()
 	catalog.endpoint = server.URL
 	catalog.now = func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
+	catalog.retryDelay = time.Millisecond
 	return catalog, &receivedBody
+}
+
+// catalogAnswering returns a Catalog whose server answers each request with
+// the next of answers (status and body), repeating the last, and where how
+// many requests it received is kept.
+func catalogAnswering(t *testing.T, answers ...struct {
+	status int
+	body   string
+}) (Catalog, *int) {
+	t.Helper()
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.ReadAll(r.Body)
+		answer := answers[min(requests, len(answers)-1)]
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(answer.status)
+		io.WriteString(w, answer.body)
+	}))
+	t.Cleanup(server.Close)
+
+	catalog := NewCatalog()
+	catalog.endpoint = server.URL
+	catalog.now = func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
+	catalog.retryDelay = time.Millisecond
+	return catalog, &requests
+}
+
+func answerWith(status int, body string) struct {
+	status int
+	body   string
+} {
+	return struct {
+		status int
+		body   string
+	}{status: status, body: body}
 }
 
 func Test_Catalog_FindScenes(t *testing.T) {
@@ -200,6 +237,49 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Empty(t, scenes)
+	})
+
+	t.Run("should ask once more when the catalog is busy, and succeed", func(t *testing.T) {
+		// given
+		catalog, requests := catalogAnswering(t,
+			answerWith(http.StatusTooManyRequests, `{"code":"TooManyRequests"}`),
+			answerWith(http.StatusOK, `{"type":"FeatureCollection","features":[]}`))
+
+		// when
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		require.NoError(t, err)
+		assert.Empty(t, scenes)
+		assert.Equal(t, 2, *requests)
+	})
+
+	t.Run("should ask once more after a server error, and fail when it stays", func(t *testing.T) {
+		// given
+		catalog, requests := catalogAnswering(t,
+			answerWith(http.StatusServiceUnavailable, `{"code":"Unavailable"}`))
+
+		// when
+		_, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.ErrorContains(t, err, "503")
+		assert.Equal(t, 2, *requests, "one retry, no more")
+	})
+
+	t.Run("should not retry an answer that is not the catalog being busy", func(t *testing.T) {
+		// given
+		catalog, requests := catalogAnswering(t,
+			answerWith(http.StatusBadRequest, `{"code":"BadRequest"}`))
+
+		// when
+		_, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.ErrorContains(t, err, "400")
+		assert.Equal(t, 1, *requests)
 	})
 
 	t.Run("should fail as a download when the catalog answers an error", func(t *testing.T) {

@@ -37,14 +37,19 @@ type Catalog struct {
 	// now is the clock the search window is measured from, a field so tests
 	// can fix it.
 	now func() time.Time
+
+	// retryDelay is how long to wait before the one retry of a busy
+	// catalog (429 or a 5xx answer), a field so tests do not wait.
+	retryDelay time.Duration
 }
 
 // NewCatalog creates a Catalog talking to Earth Search.
 func NewCatalog() Catalog {
 	return Catalog{
-		endpoint: defaultEndpoint,
-		client:   &http.Client{Timeout: 60 * time.Second},
-		now:      time.Now,
+		endpoint:   defaultEndpoint,
+		client:     &http.Client{Timeout: 60 * time.Second},
+		now:        time.Now,
+		retryDelay: 5 * time.Second,
 	}
 }
 
@@ -108,9 +113,11 @@ type asset struct {
 // least cloudy first. A scene without a visual asset, a footprint or a
 // readable date is left out — it could not be built from anyway. Each scene
 // carries its actual footprint outline, so coverage is judged on the
-// rotated strip the imagery covers, not on its bounding box. A catalog
-// that cannot be reached or read is ErrGeoDataDownloadFailed; a stopped
-// context is ErrGeoDataBuildInterrupted.
+// rotated strip the imagery covers, not on its bounding box. A busy
+// catalog (429, or a 5xx answer) is asked once more after a short wait,
+// the same way the Overpass source retries. A catalog that cannot be
+// reached or read is ErrGeoDataDownloadFailed; a stopped context is
+// ErrGeoDataBuildInterrupted.
 func (c Catalog) FindScenes(ctx context.Context, area domain.BoundingBox, maxCloudPercent float64) ([]domain.SatelliteScene, error) {
 	now := c.now().UTC()
 	body, err := json.Marshal(searchRequest{
@@ -125,31 +132,13 @@ func (c Catalog) FindScenes(ctx context.Context, area domain.BoundingBox, maxClo
 		return nil, downloadFailed("building the scene search", err)
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	answer, err := c.search(ctx, body)
 	if err != nil {
-		return nil, downloadFailed("building the scene search", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", "sobrevoo/geodata-build")
-
-	response, err := c.client.Do(request)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, interrupted(ctx.Err())
-		}
-		return nil, downloadFailed("searching for a scene", err)
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode != http.StatusOK {
-		said, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		return nil, fmt.Errorf("%w: searching for a scene: Earth Search answered %s: %s",
-			domain.ErrGeoDataDownloadFailed, response.Status, bytes.TrimSpace(said))
+		return nil, err
 	}
 
 	var found searchResponse
-	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
+	if err := json.Unmarshal(answer, &found); err != nil {
 		if ctx.Err() != nil {
 			return nil, interrupted(ctx.Err())
 		}
@@ -164,6 +153,64 @@ func (c Catalog) FindScenes(ctx context.Context, area domain.BoundingBox, maxClo
 		}
 	}
 	return scenes, nil
+}
+
+// search asks the catalog, retrying once when it says it is busy: a 429, or
+// a 5xx answer, after a short wait the context can cut short. Any other
+// answer that is not a success fails at once — asking again would only get
+// the same refusal.
+func (c Catalog) search(ctx context.Context, body []byte) ([]byte, error) {
+	answer, status, err := c.ask(ctx, body)
+	if err == nil && (status == http.StatusTooManyRequests || status >= 500) {
+		select {
+		case <-ctx.Done():
+			return nil, interrupted(ctx.Err())
+		case <-time.After(c.retryDelay):
+		}
+		answer, status, err = c.ask(ctx, body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		said := answer
+		if len(said) > 512 {
+			said = said[:512]
+		}
+		return nil, fmt.Errorf("%w: searching for a scene: Earth Search answered %d %s: %s",
+			domain.ErrGeoDataDownloadFailed, status, http.StatusText(status), bytes.TrimSpace(said))
+	}
+	return answer, nil
+}
+
+// ask is one request to the catalog: the answer body and its status, or the
+// error that kept it from being made or read.
+func (c Catalog) ask(ctx context.Context, body []byte) ([]byte, int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, downloadFailed("building the scene search", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "sobrevoo/geodata-build")
+
+	response, err := c.client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 0, interrupted(ctx.Err())
+		}
+		return nil, 0, downloadFailed("searching for a scene", err)
+	}
+	defer response.Body.Close()
+
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 0, interrupted(ctx.Err())
+		}
+		return nil, 0, downloadFailed("reading the scene search answer", err)
+	}
+	return answer, response.StatusCode, nil
 }
 
 // sceneOf is the domain scene a STAC feature describes, when it describes
