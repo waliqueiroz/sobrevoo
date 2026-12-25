@@ -327,8 +327,17 @@ o aviso no resumo, com o comando terminando em sucesso.
   limpo expandida por uma margem em quilômetros (padrão 6, ajustável por
   `--margin`), somada à área que o `fly` com os seus padrões enxerga (a
   área de interesse do plano de câmera padrão), para que um único `build`
-  baste ao `fly` padrão. Os vetores do OpenStreetMap são pedidos e
-  desenhados só na área da margem, onde a câmera chega perto. Trajeto que cruza o antimeridiano, ou área que a margem
+  baste ao `fly` padrão. A qualidade perto do trajeto NUNCA pode ser menor
+  que a de um build só da área da margem: o mapa base é construído em
+  duas fontes, o de detalhe (`<nome>`), só da área da margem, com as suas
+  cenas, o seu canvas e as feições — a mesma resolução e o mesmo zoom de
+  antes —, e o de entorno (`<nome>-surroundings`), da área inteira, mais
+  grosso e sem feições; o recorte escolhe por região a fonte menor
+  (FR-016 da etapa 2), então o detalhe vale onde ele cobre. A elevação
+  cobre a área inteira na resolução nativa. Os vetores do OpenStreetMap
+  são pedidos e desenhados só na área da margem, onde a câmera chega
+  perto: na abertura e no fechamento, vistos de longe, as ruas e os nomes
+  aparecem só num retângulo em volta do trajeto (comportamento esperado). Trajeto que cruza o antimeridiano, ou área que a margem
   empurra para além dos polos, DEVE ser recusado como pedido inválido,
   antes de qualquer download.
 - **FR-006**: O estilo do mapa base DEVE ser escolhível entre `hybrid`
@@ -359,14 +368,21 @@ o aviso no resumo, com o comando terminando em sucesso.
 - **FR-010**: A cena de satélite DEVE ser a de menor nuvem, entre as dos
   últimos 12 meses abaixo do teto pedido (`--max-cloud`, padrão 20%),
   cujo footprint cobre a área inteira; se nenhuma cobre sozinha, até duas
-  cenas complementares DEVEM ser combinadas, e se nem assim, um mosaico de
-  até 25 cenas, escolhidas uma a uma pela que mais cobre do que falta; se
-  nem assim a área é coberta, o mapa base é recusado com erro próprio que sugere aumentar o
+  cenas complementares DEVEM ser combinadas (o par é procurado entre as 50
+  menos nubladas), e se nem assim, um mosaico de até 25 cenas, escolhidas
+  uma a uma pela que mais cobre do que falta; se nem assim a área é
+  coberta, o mapa base é recusado com erro próprio que sugere aumentar o
   teto de nuvem. A cobertura DEVE ser julgada pela geometria real do
   footprint (a faixa rotacionada da cena, `Polygon`/`MultiPolygon` do
   catálogo), nunca só pela sua caixa envolvente — os cantos da caixa podem
-  não ter imagem nenhuma; a caixa serve apenas como pré-filtro. No
-  mosaico, onde as cenas se sobrepõem vale a imagem da menos nublada.
+  não ter imagem nenhuma; a caixa serve apenas como pré-filtro. A
+  cobertura é testada numa grade de pontos de ~250 m de passo (entre 128
+  e 1024 intervalos por lado, ~310 m no teto de área): uma falha mais
+  estreita que um passo, na borda da imagem, é o que pode escapar. A busca
+  no catálogo segue as páginas até 20 de 500 cenas, para nenhum tile ficar
+  de fora por ser mais nublado. No mosaico, onde as cenas se sobrepõem
+  vale a imagem da menos nublada; um mosaico de datas com mais de 90 dias
+  de distância gera aviso de costura entre estações.
 - **FR-011**: Cada arquivo construído DEVE ser registrado pelo mesmo fluxo
   interno do registro manual (mesma inspeção de conteúdo, mesma área
   detectada do arquivo), assim que fica pronto, na ordem elevação
@@ -407,7 +423,10 @@ o aviso no resumo, com o comando terminando em sucesso.
   recusados antes de qualquer download, com o detalhe do que está errado.
   O mesmo vale para a área: uma área de construção acima de 100.000 km²
   DEVE ser recusada como pedido inválido, antes de qualquer download,
-  dizendo o tamanho da área e a saída (trajeto dividido). A área inclui o
+  dizendo o tamanho da área e a saída (trajeto dividido). O começo do
+  build mostra o tamanho da área. Perto do teto o custo é grande — o relevo
+  sozinho passa de 400 MB e o mosaico lê até 25 cenas remotas —, e o teto
+  existe para recusar o que custaria ainda mais. A área inclui o
   que o `fly` padrão enxerga, que cresce com o trajeto: um pedal cuja
   caixa tem uns 18 km de lado já pede uns 30.000 km², porque a abertura
   enquadra o trajeto inteiro de longe. O teto (antes 25.000 km², subido

@@ -222,14 +222,23 @@ comportamento muda.
 - [X] T060 Cópia desnecessária do canvas: o `*image.RGBA` decodificado é usado direto quando ancorado na origem, copiado só nos outros casos
 - [X] T061 Arquivo de destino existente sobrescrito em silêncio: existência dos destinos checada no `Build` antes de qualquer download e recusada sem `--force` (FR-009)
 - [X] T062 Resumo de `--only elevation` sem linha de estilo (só há estilo quando houve mapa base)
+- [X] T063 Pirâmide de tiles amostra com `math.Floor` (nível igual ou mais fino, nunca mais grosso)
 
 Correções do teste ao vivo (T052), depois do merge:
 
-- [X] T063 Elevação curta na borda: o `gdalwarp` arredonda o número de células de `-te`/`-tr`; `elevationExtent` em `internal/infra/outbound/gdal/processor.go` cresce as bordas leste e sul até a célula inteira seguinte, e os tiles do DEM são procurados por essa extensão (teste com a área real do build ao vivo)
-- [X] T064 Área do `fly` padrão: `domain.BuildArea` soma à caixa com margem a área de interesse do plano de câmera com os padrões do `fly`; o `GeoDataService.Build` gera esse plano (o trajeto é lido uma vez e servido à limpeza e ao plano) e pede os vetores só para a área da margem
-- [X] T065 Teto de área de 25.000 para 100.000 km² (`maxBuildAreaSquareKilometers`), mensagem de recusa e docs
-- [X] T066 Mosaico de até 25 cenas: `SelectScenes` tenta uma, depois o par, depois um mosaico guloso (a cena que mais cobre do que falta, a menos nublada no empate), devolvido da menos para a mais nublada; a busca do Earth Search pede até 500 cenas
-- [X] T063 Pirâmide de tiles amostra com `math.Floor` (nível igual ou mais fino, nunca mais grosso)
+- [X] T064 Elevação curta na borda: o `gdalwarp` arredonda o número de células de `-te`/`-tr`; `elevationExtent` em `internal/infra/outbound/gdal/processor.go` cresce as bordas leste e sul até a célula inteira seguinte, e os tiles do DEM são procurados por essa extensão (teste com a área real do build ao vivo)
+- [X] T065 Área do `fly` padrão: `domain.BuildArea` soma à caixa com margem a área de interesse do plano de câmera com os padrões do `fly`; o `GeoDataService.Build` gera esse plano (o trajeto é lido uma vez e servido à limpeza e ao plano) e pede os vetores só para a área da margem
+- [X] T066 Teto de área de 25.000 para 100.000 km² (`maxBuildAreaSquareKilometers`), mensagem de recusa e docs
+- [X] T067 Mosaico de até 25 cenas: `SelectScenes` tenta uma, depois o par, depois um mosaico guloso (a cena que mais cobre do que falta, a menos nublada no empate), devolvido da menos para a mais nublada; a busca do Earth Search pede até 500 cenas
+
+Revisão do PR 4 (o piso de qualidade perto do trajeto é o de antes; tamanho de arquivo não é objeção):
+
+- [X] T068 Dois mapas base em vez de um canvas só: o mapa de detalhe (`<nome>`) cobre a caixa do trajeto com a margem, com as próprias cenas, o próprio canvas e as feições — a mesma resolução e o mesmo zoom de um build só dessa área —, e o mapa de entorno (`<nome>-surroundings`) cobre a área inteira do `fly` padrão, sem feições; o recorte já escolhe por região o menor dos dois (`SelectSource`), então o voo perto do trajeto lê o detalhe. A elevação cobre a área inteira na resolução nativa. Recusa de nome usado também para o entorno (`EnsureSurroundingsNameFree`), destino existente, falha parcial nomeando o que ficou registrado
+- [X] T069 Grade de cobertura de ~250 m de passo (entre 128 e 1024 intervalos por lado, ~310 m no teto), em bitsets, testada só dentro da caixa de cada cena; busca de pares só entre as 50 menos nubladas; benchmark de 500 cenas sem par (~0,9 s) e teste de cunha diagonal de ~1 km num canto de área de 3°×3°
+- [X] T070 Busca do Earth Search paginada: segue o link `next` só no próprio endpoint, até 20 páginas de 500, em vez de cortar nas 500 menos nubladas
+- [X] T071 Procedência e avisos de mosaico: mais de duas cenas viram "mosaic of N scenes, data a data"; um aviso só para as cenas com mais de 10% de nuvem; aviso quando o mosaico mistura cenas com mais de 90 dias de distância; progresso do warp nomeia o mosaico
+- [X] T072 Área no começo do build (estágio "planning the area", com km² e lados); `GeoDataBuildDependencies` no lugar dos parâmetros posicionais do `NewGeoDataService`; trajeto lido com teto de 256 MiB
+- [X] T073 Teste do `elevationExtent` nos hemisférios norte e leste
 
 ---
 

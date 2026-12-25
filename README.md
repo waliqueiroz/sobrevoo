@@ -132,7 +132,12 @@ fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
 por uma margem (6 km por padrão, `--margin`) somada a tudo que a câmera do
 `fly` enxerga com os padrões dele: a abertura e o fechamento mostram o
 trajeto inteiro de longe, então um único `build` já basta para o `fly`
-padrão. As opções de estilo e as demais flags estão na
+padrão. Para isso o `build` registra dois mapas: `sp`, o de detalhe, só do
+trajeto com a margem, com a mesma resolução de antes e as ruas e nomes, e
+`sp-surroundings`, o entorno mais grosso, só com a imagem ou o relevo, para
+a abertura e o fechamento. O `fly` usa o de detalhe onde ele cobre (perto
+do trajeto) e o entorno no resto; com `--base-map sp` ele usa só o de
+detalhe e não cobre a abertura. As opções de estilo e as demais flags estão na
 [referência do `geodata`](#geodata).
 
 Se preferir trazer os arquivos prontos — um mapa que você já tem, outra
@@ -609,8 +614,11 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   (`elevation`) ou os dois (`both`, o padrão). `--labels none` omite os
   nomes de lugares. `--margin` é a margem em quilômetros em volta da área
   do trajeto (6 por padrão); a área construída é essa somada ao que a
-  câmera do `fly` padrão enxerga, e as ruas e os nomes são desenhados só
-  na parte da margem, que é onde a câmera chega perto. `--max-cloud` é a
+  câmera do `fly` padrão enxerga, em dois mapas: o de detalhe (`<nome>`),
+  da área da margem, com a resolução de sempre, e o de entorno
+  (`<nome>-surroundings`), do resto, mais grosso. As ruas e os nomes são
+  desenhados só no de detalhe: na abertura, vista de longe, eles aparecem
+  só num retângulo em volta do trajeto. `--max-cloud` é a
   maior cobertura de nuvem que a cena de satélite pode ter, em porcentagem
   (20 por padrão); a cena escolhida é sempre a de menor nuvem que cobre a
   área — se nenhuma cobre sozinha, duas complementares são combinadas, e
@@ -620,7 +628,9 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   existente em `~/.sobrevoo/data/` recusa a construção antes de baixar
   qualquer coisa; com `--force`, os arquivos e registros do mesmo nome são
   substituídos. Uma área de construção acima de 100.000 km² também é
-  recusada antes de baixar: divida o trajeto. O relevo
+  recusada antes de baixar: divida o trajeto. Perto do teto, a construção
+  baixa centenas de megabytes e o relevo sozinho passa de 400 MB; o
+  começo do build mostra o tamanho da área. O relevo
   é construído e registrado primeiro: se o mapa falhar depois, o relevo
   fica registrado e o erro diz isso. Avisos no resumo apontam uma cena com
   nuvem acima de 10% ou uma área com poucas ruas mapeadas. Um trajeto que
