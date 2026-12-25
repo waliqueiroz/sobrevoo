@@ -390,6 +390,35 @@ A escolha explícita nunca mistura fontes: se a fonte pedida não cobrir toda
 a área, o voo é recusado, em vez de ser completado em silêncio por outra
 fonte registrada.
 
+### Fotos do trajeto
+
+Tirou fotos durante o passeio? Aponte `--photos` para a pasta (ou para
+arquivos, repetindo a flag) e elas entram no vídeo, no estilo Relive:
+
+```console
+$ sobrevoo fly pedalada.gpx --output pedalada.mp4 --photos ~/fotos-da-pedalada
+```
+
+Cada foto é casada com o trajeto pela hora do EXIF — a foto aparece num
+cartão quando o voo passa pelo ponto onde ela foi tirada, e um ícone de
+câmera marca esse ponto no traçado durante o voo inteiro (fotos tiradas
+quase no mesmo lugar compartilham um ícone, com a contagem). Se a foto
+tiver GPS no EXIF, o ícone fica na coordenada dela; sem GPS, o relógio do
+GPX diz onde você estava. Foto fora do horário da atividade, ou sem hora
+no EXIF, fica de fora com um aviso — nunca entra em silêncio nem num lugar
+inventado. JPEG e PNG são aceitos; HEIC, não.
+
+| Flag | Valores | Padrão | O que faz |
+|---|---|---|---|
+| `--photos` | diretório ou arquivo (repetível) | — | Fotos do trajeto, casadas pela hora do EXIF |
+| `--photo-mode` | `overlay`, `pause` | `overlay` | `overlay`: o cartão aparece sobre o voo em movimento; `pause`: o voo congela em cada foto enquanto o cartão está na tela (o vídeo fica mais longo) |
+| `--photo-duration` | segundos | `1.6` (overlay), `2` (pause) | Quanto tempo cada cartão fica na tela |
+
+As mesmas flags valem em `render frame`, `render all` e `video` (neste
+último, só para saber quantos quadros o conjunto tem no modo `pause`).
+Sem `--photos`, o vídeo é exatamente o de sempre. Fotos pedem um trajeto
+com horários: sem eles, não há relógio para casar (código `67`).
+
 ### Saída
 
 | Flag | Valores | Padrão | O que faz |
@@ -854,6 +883,9 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `63` | área já coberta pelos dados registrados, ou arquivo de destino já existente (use `--force` para construir mesmo assim) | `geodata build` |
 | `64` | construção interrompida | `geodata build` |
 | `65` | falha durante a construção | `geodata build` |
+| `66` | modo ou duração de foto inválidos | `--photo-mode`, `--photo-duration` |
+| `67` | fotos pedidas de um trajeto sem horários | `--photos` |
+| `68` | caminho de fotos inexistente, ou arquivo apontado em formato não suportado (HEIC inclusive) | `--photos` |
 
 ## Desenvolvimento
 
