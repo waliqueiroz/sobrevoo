@@ -42,16 +42,16 @@ func (m *MockVectorSource) EXPECT() *MockVectorSourceMockRecorder {
 }
 
 // Features mocks base method.
-func (m *MockVectorSource) Features(ctx context.Context, area domain.BoundingBox) ([]domain.VectorFeature, error) {
+func (m *MockVectorSource) Features(ctx context.Context, area domain.BoundingBox, progress func(domain.GeoDataBuildProgress)) ([]domain.VectorFeature, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Features", ctx, area)
+	ret := m.ctrl.Call(m, "Features", ctx, area, progress)
 	ret0, _ := ret[0].([]domain.VectorFeature)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Features indicates an expected call of Features.
-func (mr *MockVectorSourceMockRecorder) Features(ctx, area any) *gomock.Call {
+func (mr *MockVectorSourceMockRecorder) Features(ctx, area, progress any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Features", reflect.TypeOf((*MockVectorSource)(nil).Features), ctx, area)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Features", reflect.TypeOf((*MockVectorSource)(nil).Features), ctx, area, progress)
 }

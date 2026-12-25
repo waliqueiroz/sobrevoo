@@ -290,6 +290,10 @@ var (
 	// composed.
 	ErrGeoDataBuildFailed = errors.New("geo data build failed")
 
+	// ErrCacheClearNotConfirmed reports "cache clear" run without
+	// confirmation: nothing was deleted.
+	ErrCacheClearNotConfirmed = errors.New("cache clear was not confirmed")
+
 	// ErrInvalidPhotoOptions reports a photo mode that is neither
 	// "overlay" nor "pause", or a card/pause duration that is not greater
 	// than zero (020-track-photos).

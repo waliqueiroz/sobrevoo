@@ -128,7 +128,23 @@ aberto, com a atribuição gravada no arquivo —, constrói o mapa e o relevo
 com o GDAL e já os registra, como `sp` e `sp-elevation`, prontos para o
 voo. Os arquivos ficam em `~/.sobrevoo/data/`; o que foi baixado no caminho
 fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
-área não baixar tudo de novo. A área construída é a do trajeto expandida
+área não baixar tudo de novo. As ruas, águas e nomes vêm de um recorte
+`.osm.pbf` da [Geofabrik](https://download.geofabrik.de): o `build` escolhe
+sozinho a menor região que cobre a área, baixa o recorte uma vez, com o
+progresso do download na tela, e filtra a área localmente. No Brasil, a
+menor divisão é a região: o Nordeste inteiro tem uns 450 MB. Um trajeto
+que cruza a divisa entre duas regiões (Bahia e Minas, por exemplo) baixa as
+duas vizinhas, Nordeste e Sudeste, e junta o que cada uma tem, sem repetir
+o que está nas duas. O país inteiro (o Brasil tem uns 2,1 GB) só é baixado
+quando nenhuma combinação de até três regiões menores cobre a área, e o
+build avisa o tamanho antes de começar o download. As
+construções seguintes na mesma região reaproveitam o recorte do cache por
+30 dias, sem rede para as ruas, mas leem o arquivo inteiro de novo a cada
+build; `sobrevoo cache list` mostra o que está guardado e
+`sobrevoo cache clear --confirm` apaga. Um download que para de receber
+dados por 60 segundos é interrompido e retomado de onde parou no build
+seguinte. Não rode dois builds na mesma região ao mesmo tempo, nem um
+`cache clear` durante um build: como o registro, o cache não tem trava. A área construída é a do trajeto expandida
 por uma margem (6 km por padrão, `--margin`) somada a tudo que a câmera do
 `fly` enxerga com os padrões dele: a abertura e o fechamento mostram o
 trajeto inteiro de longe, então um único `build` já basta para o `fly`
@@ -598,8 +614,8 @@ correspondente diz `not available`; um trajeto que cruza o meridiano de 180°
 ```sh
 sobrevoo geodata register <arquivo> --name <nome>
 sobrevoo geodata list
-sobrevoo geodata remove <nome>
-sobrevoo geodata clear --confirm
+sobrevoo geodata remove <nome> [--delete-files]
+sobrevoo geodata clear --confirm [--delete-files]
 sobrevoo geodata check <trajeto.gpx> [--base-map <nome>] [--elevation <nome>]
 sobrevoo geodata slice <plano.json> [--export <recorte.zip>] [--overwrite] [--base-map <nome>] [--elevation <nome>]
 sobrevoo geodata elevation --lat <graus> --lon <graus>
@@ -616,10 +632,15 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   cena de satélite e a data, por exemplo). Um registro cujo arquivo foi
   movido ou apagado continua listado, marcado com `(file not found)`, e
   deixa de ser usado pelos demais comandos.
-- **`remove`** remove um registro pelo nome. Nunca apaga o arquivo.
-- **`clear`** remove todos os registros de uma vez — nunca os arquivos. Sem
-  `--confirm`, não remove nada e diz quantos registros seriam removidos; não
-  há pergunta interativa.
+- **`remove`** remove um registro pelo nome. Sem `--delete-files`, nunca
+  apaga o arquivo. Com `--delete-files`, apaga também o arquivo, mas só se
+  ele estiver dentro de `~/.sobrevoo/data/` (onde o `build` grava) e nenhum
+  outro registro apontar para ele; um arquivo seu registrado de outro lugar
+  fica onde está, e o resumo diz por quê.
+- **`clear`** remove todos os registros de uma vez. Sem `--confirm`, não
+  remove nada e diz quantos registros seriam removidos; não há pergunta
+  interativa. Sem `--delete-files`, nunca apaga os arquivos; com ela, apaga
+  os de `~/.sobrevoo/data/`, pela mesma regra do `remove`.
 - **`check`** diz se os pontos do trajeto estão cobertos por mapa base **e**
   relevo: `full`, `partial` ou `none`, com os trechos descobertos (dados pelas
   coordenadas de onde cada um começa e termina) e o que falta em cada um. Sai
@@ -697,6 +718,34 @@ Source: sp-relevo (cell row 1203, column 884)
 O resumo do `slice` explica o nível de detalhe escolhido para o mapa: o
 ideal para a menor distância em que a câmera passa, limitado ao que o arquivo
 oferece.
+
+### `cache`
+
+```sh
+sobrevoo cache list
+sobrevoo cache clear --confirm
+```
+
+O cache (`~/.sobrevoo/cache/`) guarda o que o `geodata build` baixa e pode
+reaproveitar numa construção seguinte — acima de tudo os recortes
+`.osm.pbf` da Geofabrik, de centenas de MB cada. Ele fica separado dos
+arquivos registrados: limpar um nunca mexe no outro, e nenhum registro
+aponta para o cache.
+
+- **`list`** mostra o que o cache guarda — cada recorte, um download
+  interrompido (que o próximo `build` retoma de onde parou), o índice de
+  regiões e respostas antigas do Overpass, que não é mais usado — e o
+  tamanho de cada um.
+- **`clear`** apaga tudo o que o cache guarda. Sem `--confirm`, não apaga
+  nada e diz quanto seria apagado; não há pergunta interativa.
+
+```console
+$ sobrevoo cache list
+Cache: /home/voce/.sobrevoo/cache
+OpenStreetMap extract: nordeste, 612.4 MiB
+OpenStreetMap region index: Geofabrik, 2.1 MiB
+Total: 614.5 MiB in 2 files
+```
 
 ### `plan`
 

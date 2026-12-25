@@ -144,6 +144,8 @@ func ExitCode(err error) int {
 		return 64
 	case errors.Is(err, domain.ErrGeoDataBuildFailed):
 		return 65
+	case errors.Is(err, domain.ErrCacheClearNotConfirmed):
+		return 66
 	case errors.Is(err, domain.ErrInvalidPhotoOptions):
 		return 67
 	case errors.Is(err, domain.ErrPhotosRequireClock):

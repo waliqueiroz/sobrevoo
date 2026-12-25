@@ -12,14 +12,16 @@ import (
 	"github.com/waliqueiroz/sobrevoo/internal/infra/inbound/cli"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/basemapcomposer"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/basemapreader"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/cachedir"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/config"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/earthsearch"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/elevationreader"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/filechecker"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/fileremover"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/gdal"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geodatainspector"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geofabrik"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/jsonfile"
-	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/overpass"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/photofile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/pngfile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/simplifier"
@@ -64,7 +66,7 @@ func run() int {
 	// ever exercised by it, and the GDAL programs are looked for when it
 	// runs, never at startup — who never builds needs no GDAL installed.
 	sceneCatalog := earthsearch.NewCatalog()
-	vectorSource := overpass.NewSource(cfg.CacheDirectory)
+	vectorSource := geofabrik.NewSource(cfg.CacheDirectory)
 	rasterProcessor := gdal.NewProcessor(cfg.CacheDirectory)
 	baseMapComposer := basemapcomposer.New()
 	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader,
@@ -75,6 +77,7 @@ func run() int {
 			BaseMapComposer: baseMapComposer,
 			Workspace:       workspace,
 			DataDirectory:   cfg.DataDirectory,
+			FileRemover:     fileremover.NewOS(),
 			// the build covers what "fly" sees with its own defaults
 			CameraPlanService: cameraPlanService,
 			DefaultPlan:       domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel),
@@ -125,6 +128,11 @@ func run() int {
 		domainBuildStyle(cfg.BuildDefaults.Style), domainLabelMode(cfg.BuildDefaults.Labels),
 		cfg.BuildDefaults.MarginKilometers, cfg.BuildDefaults.MaxCloudPercent))
 
+	cacheService := application.NewCacheService(cachedir.New(cfg.CacheDirectory))
+	cacheCommand := cli.NewCacheCommand()
+	cacheCommand.AddCommand(cli.NewCacheListCommand(cacheService, cfg.CacheDirectory))
+	cacheCommand.AddCommand(cli.NewCacheClearCommand(cacheService))
+
 	renderCommand := cli.NewRenderCommand()
 	renderCommand.AddCommand(cli.NewRenderFrameCommand(cameraPlanService, geoSliceService, frameService, photoService, defaultResolution, defaultAppearance, defaultOverlay, domainPhotoConfig(cfg.PhotoDefaults)))
 	renderCommand.AddCommand(cli.NewRenderAllCommand(cameraPlanService, geoSliceService, frameService, photoService, defaultResolution, defaultAppearance, defaultOverlay, domainPhotoConfig(cfg.PhotoDefaults)))
@@ -133,6 +141,7 @@ func run() int {
 	root.AddCommand(cli.NewInspectCommand(trackService, domainLevel(cfg.DefaultLevel)))
 	root.AddCommand(cli.NewPlanCommand(cameraPlanService, domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel)))
 	root.AddCommand(geoDataCommand)
+	root.AddCommand(cacheCommand)
 	root.AddCommand(renderCommand)
 	root.AddCommand(cli.NewVideoCommand(cameraPlanService, videoService, domainVideoQuality(cfg.VideoDefaults.Quality)))
 	root.AddCommand(cli.NewFlightCommand(flightService, domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel), defaultResolution, defaultAppearance, defaultOverlay, domainVideoQuality(cfg.VideoDefaults.Quality), domainPhotoConfig(cfg.PhotoDefaults)))

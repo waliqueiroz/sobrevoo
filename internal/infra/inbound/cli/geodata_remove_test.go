@@ -48,7 +48,7 @@ func Test_GeoDataRemoveCommand_Execute(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
-		mockedService.EXPECT().Remove("europa-mapa").Return(nil)
+		mockedService.EXPECT().Remove("europa-mapa", false).Return(domain.SourceRemoval{Source: domain.GeoDataSource{Name: "europa-mapa"}}, nil)
 
 		// when
 		stdout, err := executeGeoDataRemoveCommand(t, mockedService, "europa-mapa")
@@ -63,7 +63,7 @@ func Test_GeoDataRemoveCommand_Execute(t *testing.T) {
 		// given
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
-		mockedService.EXPECT().Remove(gomock.Any()).Return(domain.ErrDataSourceNotRegistered)
+		mockedService.EXPECT().Remove(gomock.Any(), gomock.Any()).Return(domain.SourceRemoval{}, domain.ErrDataSourceNotRegistered)
 
 		// when
 		_, err := executeGeoDataRemoveCommand(t, mockedService, "nao-existe")
@@ -71,5 +71,39 @@ func Test_GeoDataRemoveCommand_Execute(t *testing.T) {
 		// then
 		require.Error(t, err)
 		assert.Equal(t, 9, cli.ExitCode(err))
+	})
+
+	t.Run("should say the file was deleted with --delete-files", func(t *testing.T) {
+		// given
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().Remove("itaquara", true).Return(domain.SourceRemoval{
+			Source:      domain.GeoDataSource{Name: "itaquara", Path: "/home/wali/.sobrevoo/data/itaquara.mbtiles"},
+			FileDeleted: true,
+		}, nil)
+
+		// when
+		stdout, err := executeGeoDataRemoveCommand(t, mockedService, "itaquara", "--delete-files")
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "Removed \"itaquara\".\nDeleted /home/wali/.sobrevoo/data/itaquara.mbtiles\n", stdout)
+	})
+
+	t.Run("should say why the file was kept with --delete-files", func(t *testing.T) {
+		// given
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().Remove("meu-mapa", true).Return(domain.SourceRemoval{
+			Source:   domain.GeoDataSource{Name: "meu-mapa", Path: "/home/wali/mapas/meu.mbtiles"},
+			FileKept: domain.FileKeptOutsideDataDirectory,
+		}, nil)
+
+		// when
+		stdout, err := executeGeoDataRemoveCommand(t, mockedService, "meu-mapa", "--delete-files")
+
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "Kept /home/wali/mapas/meu.mbtiles (\"meu-mapa\"): it is outside the data directory")
 	})
 }

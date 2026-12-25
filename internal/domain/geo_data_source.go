@@ -3,7 +3,12 @@ package domain
 //go:generate go run go.uber.org/mock/mockgen -destination mockdomain/geo_data_inspector.go -package mockdomain . GeoDataInspector
 //go:generate go run go.uber.org/mock/mockgen -destination mockdomain/geo_data_repository.go -package mockdomain . GeoDataRepository
 
-import "time"
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+)
 
 // GeoDataInspector examines a local map or elevation data file and
 // determines its type and the geographic area it covers (FR-002, FR-003).
@@ -145,4 +150,56 @@ type GeoDataSummary struct {
 	// Available is false when the file is no longer found at Source.Path
 	// (FR-010).
 	Available bool
+}
+
+// Why a file was kept when its source was removed with its file asked to be
+// deleted too.
+const (
+	FileKeptOutsideDataDirectory = "it is outside the data directory, so it is not the tool's to delete"
+	FileKeptMissing              = "it was already missing"
+)
+
+// SourceRemoval is what removing one registered source did: the source
+// removed from the registry and, when deleting its file was asked for,
+// whether the file was deleted or why it was kept.
+type SourceRemoval struct {
+	Source GeoDataSource
+
+	FileDeleted bool
+
+	// FileKept says why the file was not deleted, when deleting it was
+	// asked for and it was not; empty otherwise.
+	FileKept string
+}
+
+// FileDeletion says whether removing s may delete its file too, and why not
+// when it may not. Only a file inside dataDirectory — where "geodata build"
+// writes what it builds — is the tool's to delete: a file the user
+// registered from anywhere else is theirs, and stays. And a file that a
+// source still registered (one of remaining) also points to stays, since
+// deleting it would break that source. A path is compared as written, made
+// clean, so a relative path is never taken to be inside dataDirectory.
+func (s GeoDataSource) FileDeletion(dataDirectory string, remaining []GeoDataSource) (bool, string) {
+	if !isInsideDirectory(s.Path, dataDirectory) {
+		return false, FileKeptOutsideDataDirectory
+	}
+	for _, other := range remaining {
+		if other.Name != s.Name && filepath.Clean(other.Path) == filepath.Clean(s.Path) {
+			return false, fmt.Sprintf("it is still registered as %q", other.Name)
+		}
+	}
+	return true, ""
+}
+
+// isInsideDirectory says whether path names something inside directory
+// (never directory itself), both absolute.
+func isInsideDirectory(path, directory string) bool {
+	if directory == "" || !filepath.IsAbs(path) || !filepath.IsAbs(directory) {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Clean(directory), filepath.Clean(path))
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
 }

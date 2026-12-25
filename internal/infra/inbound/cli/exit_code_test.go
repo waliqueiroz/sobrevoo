@@ -301,6 +301,10 @@ func Test_ExitCode(t *testing.T) {
 		assert.Equal(t, 65, cli.ExitCode(domain.ErrGeoDataBuildFailed))
 	})
 
+	t.Run("should map ErrCacheClearNotConfirmed to 66", func(t *testing.T) {
+		assert.Equal(t, 66, cli.ExitCode(domain.ErrCacheClearNotConfirmed))
+	})
+
 	t.Run("should map ErrInvalidPhotoOptions to 67", func(t *testing.T) {
 		assert.Equal(t, 67, cli.ExitCode(domain.ErrInvalidPhotoOptions))
 	})
