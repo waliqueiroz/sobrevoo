@@ -1,7 +1,48 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 1.3.1 → 1.3.2
+Version change: 1.3.2 → 1.4.0
+Rationale: MINOR — materially expands Principles IV and V to admit one
+narrow, named exception: a preparation command explicitly invoked by the
+user (`geodata build`, feature 018) may download open geo data (Sentinel-2
+imagery, OpenStreetMap vectors, Copernicus DEM) for the area around the
+user's own track and register the result as local files. Processing itself
+stays offline and no geo data of any region is ever embedded; no other
+command may access the network, no API key or account may be required, and
+ready-made tiles from any provider (Google, Esri, the OpenStreetMap tile
+server, or any other) remain forbidden — the base map is always composed
+locally from open raw data. No principle is removed or contradicted: both
+keep their prior rules intact and gain the single explicit-invocation
+exception, so future features cannot read this as a general licence to
+access the network.
+
+Modified principles:
+  - IV. Neutralidade Geográfica — added the preparation-command exception:
+    still no embedded map/elevation/coordinate data of any region and
+    identical behaviour for any track anywhere; the only way geo data
+    enters is a file the user registered, including one a preparation
+    command the user explicitly invoked built locally from open data.
+  - V. Funcionamento Offline — added the same exception: no processing
+    stage may depend on network, API key or external service; the only
+    network access allowed is the explicitly invoked preparation command
+    downloading open data into local registered files.
+
+Added principles: N/A
+Removed sections: N/A
+
+Templates requiring alignment review:
+  - .specify/templates/plan-template.md — the "Constitution Check" gate
+    already lists Principles IV and V; feature plans from 018 onward MUST
+    verify them with the preparation-command exception (done in
+    specs/018-geo-data-build/plan.md).
+  - CLAUDE.md and README.md — MUST document the offline exception and the
+    GDAL prerequisite of `geodata build` (tracked as Polish tasks in
+    specs/018-geo-data-build/tasks.md, same feature).
+
+Follow-up TODOs:
+  - None.
+
+Previous amendment (1.3.1 → 1.3.2, PATCH):
 Rationale: PATCH — resolves the known deviation recorded in 1.3.1: the
 generated-mock and test-builder packages drop the underscore from their
 names, as Go style requires (mock_domain -> mockdomain, mock_application ->
@@ -150,21 +191,40 @@ entrypoint se transformem em regra de negócio oculta e não reaproveitável.
 A aplicação NUNCA embute dados de mapa, relevo, ou coordenadas de nenhuma região
 específica do planeta. Todo dado geográfico usado no processamento é fornecido e
 registrado pelo próprio usuário, via arquivos de entrada (GPS/GPX) ou configuração
-explícita. O comportamento da aplicação MUST ser idêntico para qualquer trajeto,
-em qualquer lugar do mundo.
+explícita — incluindo arquivos que um comando de preparação explicitamente
+invocado pelo usuário (por exemplo, `geodata build`) construa localmente, a
+partir de dados abertos, para a área do trajeto do próprio usuário e registre
+como qualquer outro arquivo. O comportamento da aplicação MUST ser idêntico para
+qualquer trajeto, em qualquer lugar do mundo.
 **Rationale**: preserva o caráter genérico e pessoal da ferramenta; privilegiar
 uma região específica (por exemplo, bounding boxes fixos ou datasets locais
 embutidos) tornaria a ferramenta inutilizável ou tendenciosa fora desse contexto.
+Construir o dado localmente, sob invocação explícita e a partir da área do
+trajeto do usuário, não privilegia região nenhuma: é o mesmo comportamento em
+qualquer lugar do mundo, e nenhum dado de região nenhuma passa a vir embutido.
 
 ### V. Funcionamento Offline
 Nenhuma etapa do processamento — parsing, cálculo de trajeto, renderização de
 vídeo — pode depender de rede, chave de API, ou serviço externo em tempo de
 execução. Toda dependência necessária à execução MUST estar disponível
 localmente: binários instalados, bibliotecas locais, e arquivos fornecidos pelo
-usuário.
+usuário. A única exceção é um comando de preparação explicitamente invocado
+pelo usuário (por exemplo, `geodata build`), que pode baixar dados abertos —
+sem chave de API nem conta — para arquivos locais registrados, que o
+processamento depois usa offline como qualquer outro arquivo registrado.
+Nenhum outro comando pode acessar a rede, e tiles prontos de qualquer provedor
+(Google, Esri, o servidor de tiles do OpenStreetMap ou outro) NUNCA podem ser
+baixados ou usados: o mapa base é sempre composto localmente a partir do dado
+bruto aberto.
 **Rationale**: Sobrevoo é uma ferramenta pessoal; depender de serviços externos
 introduz custo, indisponibilidade e risco de privacidade sobre dados de
-localização do usuário.
+localização do usuário. A exceção é estreita de propósito — um comando, sob
+invocação explícita, dados abertos, arquivos locais — para preparar os dados
+não custar o trabalho manual que hoje afasta o usuário, sem transformar o
+processamento em cliente de serviço nenhum: quem nunca invoca o comando de
+preparação não precisa de rede, e o trajeto do usuário nunca é enviado a
+serviço algum (só a caixa da área é consultada, como qualquer consulta de
+dados abertos).
 
 ### VI. Testes Automatizados no Núcleo
 Testes unitários usam testify para asserções e uber-go/mock para dublês de porta.
@@ -387,4 +447,4 @@ antes do início da implementação. Qualquer desvio MUST ser justificado
 explicitamente na seção de Complexity Tracking do plano, ou o desvio MUST ser
 eliminado.
 
-**Version**: 1.3.2 | **Ratified**: 2026-09-13 | **Last Amended**: 2026-09-19
+**Version**: 1.4.0 | **Ratified**: 2026-09-13 | **Last Amended**: 2026-12-24
