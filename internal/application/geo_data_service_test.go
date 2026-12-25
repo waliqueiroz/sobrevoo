@@ -1089,6 +1089,29 @@ func Test_geoDataService_Build(t *testing.T) {
 		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
 	})
 
+	t.Run("should refuse an area past the build limit before checking the registry or downloading", func(t *testing.T) {
+		// given a track spanning two degrees each way, an area far past
+		// what a build makes data for
+		m := newBuildMocks(t)
+		m.expectProbe()
+		points := []domain.TrackPoint{
+			builddomain.NewTrackPointBuilder().WithLatitude(0).WithLongitude(0).Build(),
+			builddomain.NewTrackPointBuilder().WithLatitude(2).WithLongitude(2).Build(),
+		}
+		m.track.EXPECT().Clean(gomock.Any()).Return(domain.CleanedTrack{Route: domain.Route{Points: points}}, nil)
+		m.repository.EXPECT().List().Times(0)
+		m.raster.EXPECT().CropElevation(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		m.vector.EXPECT().Features(gomock.Any(), gomock.Any()).Times(0)
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader(""), buildRequest(t, domain.BuildStyleHybrid, domain.BuildTargetBoth, false), nil)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "square kilometers")
+	})
+
 	t.Run("should refuse a name already used, without downloading anything", func(t *testing.T) {
 		// given
 		m := newBuildMocks(t)

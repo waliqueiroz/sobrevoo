@@ -248,9 +248,11 @@ o aviso no resumo, com o comando terminando em sucesso.
   serviço; o que já foi registrado fica, e rodar de novo reaproveita o
   cache do que já desceu.
 - O que acontece com um trajeto muito longo, cuja área com margem é
-  enorme? A imagem do mapa é construída com um teto de tamanho (a
-  resolução cai para caber), em vez de crescer sem limite ou estourar a
-  memória; a área coberta continua sendo a pedida.
+  enorme? Até 25.000 km² (FR-017), a imagem do mapa é construída com um
+  teto de tamanho (a resolução cai para caber, e o zoom máximo dos tiles
+  cai junto — FR-013), em vez de crescer sem limite ou estourar a
+  memória; a área coberta continua sendo a pedida. Acima disso, o pedido
+  é recusado antes de baixar qualquer coisa.
 - O que acontece perto dos polos, onde a margem empurraria a área para
   além do que o mapa representa? A área é recusada como pedido inválido,
   com o detalhe — nunca construída cortada em silêncio.
@@ -368,6 +370,14 @@ o aviso no resumo, com o comando terminando em sucesso.
   desconhecidos, margem negativa ou não finita, teto de nuvem fora de
   0–100, nome vazio ou inutilizável como nome de arquivo — DEVEM ser
   recusados antes de qualquer download, com o detalhe do que está errado.
+  O mesmo vale para a área: uma área de construção acima de 25.000 km²
+  DEVE ser recusada como pedido inválido, antes de qualquer download,
+  dizendo o tamanho da área e a saída (margem menor ou trajeto dividido).
+  O teto recusa o absurdo, não o uso real: um trajeto de 300 km com a
+  margem padrão tem caixa de uns 3.700 km², um corredor reto de 1.000 km
+  uns 12.000 km², e um tile Sentinel-2 tem cerca de 110 × 110 km — nem o
+  mosaico de duas cenas cobre muito além do teto, e só a elevação nesse
+  tamanho já passa de uma centena de megabytes antes de comprimir.
 - **FR-018**: Falha de download (serviço fora do ar, erro HTTP, limite de
   pedidos após nova tentativa), ausência de cena que cubra a área, GDAL
   ausente, pedido inválido, área já coberta, interrupção pelo usuário e

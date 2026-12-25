@@ -322,6 +322,9 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	if err != nil {
 		return fail(err)
 	}
+	if err := request.EnsureAreaWithinLimit(area); err != nil {
+		return fail(err)
+	}
 	summary.Area = area
 
 	registered, err := s.repository.List()

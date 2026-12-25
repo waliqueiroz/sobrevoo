@@ -427,6 +427,49 @@ func Test_BoundingBox_Expanded(t *testing.T) {
 	})
 }
 
+func Test_GeoDataBuildRequest_EnsureAreaWithinLimit(t *testing.T) {
+	request, err := domain.NewGeoDataBuildRequest("passeio", domain.BuildStyleHybrid,
+		domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+	require.NoError(t, err)
+
+	t.Run("should accept the area of an ordinary track", func(t *testing.T) {
+		// given an area of about 85 by 111 km
+		area := domain.BoundingBox{MinLatitude: 40, MaxLatitude: 41, MinLongitude: 10, MaxLongitude: 11}
+
+		// when
+		err := request.EnsureAreaWithinLimit(area)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should accept a long, thin corridor", func(t *testing.T) {
+		// given an area about 2,226 km long and 11 km tall, just under
+		// the limit: a very long track is not what the limit refuses
+		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 0.1, MinLongitude: 0, MaxLongitude: 20}
+
+		// when
+		err := request.EnsureAreaWithinLimit(area)
+
+		// then
+		assert.NoError(t, err)
+	})
+
+	t.Run("should refuse an area past the limit, saying its size and the way out", func(t *testing.T) {
+		// given an area of about 223 by 223 km
+		area := domain.BoundingBox{MinLatitude: 0, MaxLatitude: 2, MinLongitude: 0, MaxLongitude: 2}
+
+		// when
+		err := request.EnsureAreaWithinLimit(area)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrInvalidBuildRequest)
+		assert.ErrorContains(t, err, "square kilometers")
+		assert.ErrorContains(t, err, "25000")
+		assert.ErrorContains(t, err, "--margin")
+	})
+}
+
 func Test_GeoDataBuildRequest_EnsureNoConflicts(t *testing.T) {
 	request := func(target domain.BuildTarget, force bool) domain.GeoDataBuildRequest {
 		built, err := domain.NewGeoDataBuildRequest("itaquara", domain.BuildStyleHybrid, target, domain.LabelModePlaces, 6000, 20, force)

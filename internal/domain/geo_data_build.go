@@ -208,6 +208,28 @@ func (r GeoDataBuildRequest) ElevationName() string {
 	return r.Name + "-elevation"
 }
 
+// maxBuildAreaSquareKilometers is the largest area one build makes data
+// for. It is far past any real track — a 300 km ride with the default
+// margin is some 3,700 square kilometers of bounding box, a 1,000 km
+// straight corridor some 12,000 — and past what the sources can serve
+// anyway: a Sentinel-2 tile is about 110 by 110 km, so even the two-scene
+// mosaic the selection allows cannot cover much more, and the elevation
+// alone at this size is on the order of a hundred megabytes before
+// compression. What it refuses is the absurd: a margin or a track that
+// would download and tile a small country.
+const maxBuildAreaSquareKilometers = 25000
+
+// EnsureAreaWithinLimit refuses an area larger than a build makes data
+// for, with ErrInvalidBuildRequest, before anything is downloaded.
+func (r GeoDataBuildRequest) EnsureAreaWithinLimit(area BoundingBox) error {
+	width, height := area.Extent()
+	if width*height <= maxBuildAreaSquareKilometers {
+		return nil
+	}
+	return fmt.Errorf("%w: the area to build is about %.0f square kilometers (%.0f by %.0f km), more than the %d a build makes; use a smaller --margin or split the track",
+		ErrInvalidBuildRequest, width*height, width, height, maxBuildAreaSquareKilometers)
+}
+
 // EnsureNoConflicts refuses a build that would step on what is already
 // registered, unless the request forces it: a name the build would register
 // that is already used (ErrDataSourceNameAlreadyUsed), or an available
