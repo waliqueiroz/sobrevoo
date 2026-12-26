@@ -276,8 +276,9 @@ const (
 // it the area falls in. A thumbnail that cannot be downloaded or decoded
 // is an ErrGeoDataDownloadFailed the caller counts; ok is false, with no
 // error, only when the thumbnail was read but its window over area holds
-// no data pixel to estimate from. A stopped context is interrupted,
-// never a download failure.
+// no data pixel to estimate from. A stopped build context is interrupted,
+// never a download failure; the thumbnail's own timeout running out is a
+// download failure, never an interruption.
 func (c Catalog) estimateCloud(ctx context.Context, candidate candidate, area domain.BoundingBox) (float64, bool, error) {
 	timeout := c.thumbnailTimeout
 	if timeout <= 0 {
@@ -289,6 +290,18 @@ func (c Catalog) estimateCloud(ctx context.Context, candidate candidate, area do
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, false, interrupted(ctx.Err())
+		}
+		if errors.Is(thumbnailCtx.Err(), context.DeadlineExceeded) {
+			// The thumbnail's own timeout ran out while the build
+			// itself was never stopped: a counted download failure,
+			// not an interruption. The error from ask wraps the
+			// interrupted sentinel — its context is the thumbnail's
+			// — so it is not wrapped here, or errors.Is would call
+			// this an interruption and the build would neither try
+			// the next candidate nor fall back.
+			return 0, false, downloadFailed(
+				fmt.Sprintf("downloading the thumbnail of CBERS-4A scene %s", candidate.scene.ID),
+				fmt.Errorf("no answer within %s", timeout))
 		}
 		return 0, false, downloadFailed(
 			fmt.Sprintf("downloading the thumbnail of CBERS-4A scene %s", candidate.scene.ID), err)

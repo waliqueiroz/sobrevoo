@@ -252,7 +252,46 @@ func Test_Catalog_FindScenes(t *testing.T) {
 	})
 
 	t.Run("should bound a hanging thumbnail by its own timeout", func(t *testing.T) {
-		// given a thumbnail that never answers
+		// given a thumbnail that never answers, ahead of a usable one:
+		// the timeout is one counted failure, not an interruption, so
+		// the next candidate is still estimated
+		var server *httptest.Server
+		landscape := thumbnailPNG(t, color.RGBA{R: 90, G: 110, B: 70, A: 255})
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				if r.URL.Path == "/hanging.png" {
+					<-r.Context().Done()
+					return
+				}
+				_, _ = w.Write(landscape)
+				return
+			}
+			fmt.Fprintf(w, `{"features": [%s, %s], "links": []}`,
+				featureJSON("hanging", "2026-11-08T13:00:00Z", server.URL+"/hanging.png"),
+				featureJSON("usable", "2026-10-08T13:00:00Z", server.URL+"/thumbnail.png"))
+		}))
+		defer server.Close()
+		catalog := Catalog{
+			endpoint: server.URL, client: server.Client(),
+			retryDelay: time.Millisecond, thumbnailTimeout: 50 * time.Millisecond,
+		}
+
+		// when
+		started := time.Now()
+		scenes, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.NoError(t, err)
+		assert.Less(t, time.Since(started), 5*time.Second)
+		if assert.Len(t, scenes, 1) {
+			assert.Equal(t, "usable", scenes[0].ID)
+		}
+	})
+
+	t.Run("should not call a thumbnail timeout an interruption", func(t *testing.T) {
+		// given only a thumbnail that never answers: nobody stopped
+		// the build, so the failure is a download failure the caller
+		// can fall back from, never ErrGeoDataBuildInterrupted
 		var server *httptest.Server
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
@@ -269,12 +308,11 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		}
 
 		// when
-		started := time.Now()
 		_, err := catalog.FindScenes(context.Background(), testArea, 20)
 
 		// then
 		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
-		assert.Less(t, time.Since(started), 5*time.Second)
+		assert.NotErrorIs(t, err, domain.ErrGeoDataBuildInterrupted)
 	})
 
 	t.Run("should ask once more when the catalog is busy", func(t *testing.T) {
