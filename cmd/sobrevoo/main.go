@@ -21,6 +21,7 @@ import (
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/gdal"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geodatainspector"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/geofabrik"
+	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/inpe"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/jsonfile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/photofile"
 	"github.com/waliqueiroz/sobrevoo/internal/infra/outbound/pngfile"
@@ -71,13 +72,14 @@ func run() int {
 	baseMapComposer := basemapcomposer.New()
 	geoDataService := application.NewGeoDataService(geoDataRepository, geoDataInspector, geoDataFileChecker, trackService, elevationReader,
 		application.GeoDataBuildDependencies{
-			SceneCatalog:    sceneCatalog,
-			VectorSource:    vectorSource,
-			RasterProcessor: rasterProcessor,
-			BaseMapComposer: baseMapComposer,
-			Workspace:       workspace,
-			DataDirectory:   cfg.DataDirectory,
-			FileRemover:     fileremover.NewOS(),
+			SceneCatalog:      sceneCatalog,
+			CbersSceneCatalog: inpe.NewCatalog(),
+			VectorSource:      vectorSource,
+			RasterProcessor:   rasterProcessor,
+			BaseMapComposer:   baseMapComposer,
+			Workspace:         workspace,
+			DataDirectory:     cfg.DataDirectory,
+			FileRemover:       fileremover.NewOS(),
 			// the build covers what "fly" sees with its own defaults
 			CameraPlanService: cameraPlanService,
 			DefaultPlan:       domainPlanParameters(cfg.PlanDefaults, cfg.DefaultLevel),
@@ -126,6 +128,7 @@ func run() int {
 	geoDataCommand.AddCommand(cli.NewGeoDataElevationCommand(geoDataService))
 	geoDataCommand.AddCommand(cli.NewGeoDataBuildCommand(geoDataService,
 		domainBuildStyle(cfg.BuildDefaults.Style), domainLabelMode(cfg.BuildDefaults.Labels),
+		domainImagerySource(cfg.BuildDefaults.Imagery),
 		cfg.BuildDefaults.MarginKilometers, cfg.BuildDefaults.MaxCloudPercent))
 
 	cacheService := application.NewCacheService(cachedir.New(cfg.CacheDirectory))

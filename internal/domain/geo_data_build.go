@@ -136,6 +136,27 @@ const (
 	LabelModeNone LabelMode = "none"
 )
 
+// ImagerySource is where the satellite imagery of the detail base map
+// comes from. The surroundings map always uses Sentinel-2: it covers
+// everything the default flight sees, which crosses CBERS-4A scene edges
+// often, and is seen from far away, where 2 m imagery does not show
+// (021-cbers-imagery).
+type ImagerySource string
+
+const (
+	// ImagerySentinel is Sentinel-2 L2A imagery (10 m) from the Earth
+	// Search STAC catalog: the default, and what every build used before
+	// stage 21.
+	ImagerySentinel ImagerySource = "sentinel"
+
+	// ImageryCBERS is CBERS-4A/WPM fused imagery (2 m) from the INPE STAC
+	// catalog, colour-corrected by the composer. It only covers South
+	// America and its published archive is sparse, so it is an explicit
+	// option, never the default: without a usable scene the detail map
+	// falls back to Sentinel-2, declared in the summary and the origin.
+	ImageryCBERS ImagerySource = "cbers"
+)
+
 // GeoDataBuildRequest asks for a base map and/or elevation covering a track,
 // built from open data and registered under Name (the base map) and
 // Name+"-elevation" (the elevation). Build it with NewGeoDataBuildRequest,
@@ -145,6 +166,9 @@ type GeoDataBuildRequest struct {
 	Style  BuildStyle
 	Target BuildTarget
 	Labels LabelMode
+
+	// Imagery is the satellite imagery source of the detail base map.
+	Imagery ImagerySource
 
 	// MarginMeters is how far beyond the track's own bounding box the built
 	// area reaches, on every side.
@@ -164,7 +188,7 @@ type GeoDataBuildRequest struct {
 // be known ones, the margin must not be negative, and the cloud limit must
 // be a percentage. Every refusal is ErrInvalidBuildRequest, saying what is
 // wrong and what is accepted.
-func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, labels LabelMode, marginMeters, maxCloudPercent float64, force bool) (GeoDataBuildRequest, error) {
+func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, labels LabelMode, imagery ImagerySource, marginMeters, maxCloudPercent float64, force bool) (GeoDataBuildRequest, error) {
 	if strings.TrimSpace(name) == "" {
 		return GeoDataBuildRequest{}, fmt.Errorf("%w: the name must not be empty", ErrInvalidBuildRequest)
 	}
@@ -186,6 +210,21 @@ func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, l
 	default:
 		return GeoDataBuildRequest{}, fmt.Errorf("%w: unknown labels %q, expected %q or %q", ErrInvalidBuildRequest, labels, LabelModePlaces, LabelModeNone)
 	}
+	switch imagery {
+	case ImagerySentinel, ImageryCBERS:
+	default:
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: unknown imagery %q, expected %q or %q", ErrInvalidBuildRequest, imagery, ImagerySentinel, ImageryCBERS)
+	}
+	// CBERS-4A is imagery: asking for it where no imagery goes — the map
+	// style, or a build of only the elevation — is refused instead of
+	// silently ignored, so nobody believes they got the 2 m detail they
+	// asked for when the build never had a place to put it.
+	if imagery == ImageryCBERS && style == BuildStyleMap {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: --imagery cbers does not apply to the map style, which uses no satellite imagery; use the hybrid or satellite style, or drop --imagery", ErrInvalidBuildRequest)
+	}
+	if imagery == ImageryCBERS && !target.IncludesBaseMap() {
+		return GeoDataBuildRequest{}, fmt.Errorf("%w: --imagery cbers does not apply when only the elevation is built; build the base map too, or drop --imagery", ErrInvalidBuildRequest)
+	}
 	if math.IsNaN(marginMeters) || math.IsInf(marginMeters, 0) || marginMeters < 0 {
 		return GeoDataBuildRequest{}, fmt.Errorf("%w: the margin %v m is not valid, it must be zero or more", ErrInvalidBuildRequest, marginMeters)
 	}
@@ -198,6 +237,7 @@ func NewGeoDataBuildRequest(name string, style BuildStyle, target BuildTarget, l
 		Style:           style,
 		Target:          target,
 		Labels:          labels,
+		Imagery:         imagery,
 		MarginMeters:    marginMeters,
 		MaxCloudPercent: maxCloudPercent,
 		Force:           force,
@@ -340,11 +380,13 @@ func (r GeoDataBuildRequest) EnsureDestinationsFree(existing []string) error {
 // BaseMapAttribution is the credit line the built base map carries, for what
 // its style is made of: the satellite scenes (with their years), the map
 // features, and — for the map style — the elevation the relief is shaded
-// from.
+// from. The imagery credit follows the scenes actually used, not the
+// source asked for, so a detail map that fell back to Sentinel-2 credits
+// Sentinel-2.
 func (r GeoDataBuildRequest) BaseMapAttribution(scenes []SatelliteScene) string {
 	var parts []string
 	if r.Style != BuildStyleMap && len(scenes) > 0 {
-		parts = append(parts, "Contains modified Copernicus Sentinel data "+sceneYears(scenes))
+		parts = append(parts, imageryAttribution(scenes))
 	}
 	if r.Style != BuildStyleSatellite {
 		parts = append(parts, "© OpenStreetMap contributors")
@@ -356,16 +398,23 @@ func (r GeoDataBuildRequest) BaseMapAttribution(scenes []SatelliteScene) string 
 }
 
 // BaseMapOrigin is the provenance recorded on the registered base map: what
-// it was built from, in the words "geodata list" shows.
+// it was built from, in the words "geodata list" shows. It names the source
+// of the scenes actually used; when CBERS-4A was asked for and the detail
+// fell back to Sentinel-2, it says so, so the registry never claims an
+// imagery the map does not have.
 func (r GeoDataBuildRequest) BaseMapOrigin(scenes []SatelliteScene) string {
-	switch r.Style {
-	case BuildStyleMap:
+	if r.Style == BuildStyleMap {
 		return "built by geodata build: OpenStreetMap + Copernicus DEM GLO-30 hillshade (map)"
-	case BuildStyleSatellite:
-		return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " (satellite)"
-	default:
-		return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " + OpenStreetMap (hybrid)"
 	}
+	origin := "built by geodata build: " + imageryName(scenes) + " " + sceneList(scenes)
+	if r.Style != BuildStyleSatellite {
+		origin += " + OpenStreetMap"
+	}
+	origin += " (" + string(r.Style) + ")"
+	if r.Imagery == ImageryCBERS && scenesImagery(scenes) != ImageryCBERS {
+		origin += "; CBERS-4A was asked for, but no usable scene covered the detail area"
+	}
+	return origin
 }
 
 // SurroundingsAttribution is the credit line of the surroundings map: the
@@ -376,7 +425,7 @@ func (r GeoDataBuildRequest) SurroundingsAttribution(scenes []SatelliteScene) st
 	if r.Style == BuildStyleMap || len(scenes) == 0 {
 		return elevationAttribution
 	}
-	return "Contains modified Copernicus Sentinel data " + sceneYears(scenes)
+	return imageryAttribution(scenes)
 }
 
 // SurroundingsOrigin is the provenance recorded on the registered
@@ -385,7 +434,35 @@ func (r GeoDataBuildRequest) SurroundingsOrigin(scenes []SatelliteScene) string 
 	if r.Style == BuildStyleMap {
 		return "built by geodata build: Copernicus DEM GLO-30 hillshade (map surroundings)"
 	}
-	return "built by geodata build: Sentinel-2 " + sceneList(scenes) + " (" + string(r.Style) + " surroundings)"
+	return "built by geodata build: " + imageryName(scenes) + " " + sceneList(scenes) + " (" + string(r.Style) + " surroundings)"
+}
+
+// scenesImagery is the imagery source of scenes: the source of the first
+// one, Sentinel-2 when there are none or the source is unset (a scene built
+// before stage 21, or by hand in a test).
+func scenesImagery(scenes []SatelliteScene) ImagerySource {
+	if len(scenes) > 0 && scenes[0].Imagery == ImageryCBERS {
+		return ImageryCBERS
+	}
+	return ImagerySentinel
+}
+
+// imageryName is how summaries and origins name the imagery of scenes.
+func imageryName(scenes []SatelliteScene) string {
+	if scenesImagery(scenes) == ImageryCBERS {
+		return "CBERS-4A"
+	}
+	return "Sentinel-2"
+}
+
+// imageryAttribution is the credit line of the imagery of scenes: the
+// Copernicus credit with the scene years for Sentinel-2, the INPE credit
+// the CC BY 4.0 licence of the CBERS-4A product asks for.
+func imageryAttribution(scenes []SatelliteScene) string {
+	if scenesImagery(scenes) == ImageryCBERS {
+		return "Imagem CBERS-4A/WPM © INPE (CC BY 4.0)"
+	}
+	return "Contains modified Copernicus Sentinel data " + sceneYears(scenes)
 }
 
 // ElevationOrigin is the provenance recorded on the registered elevation.
@@ -452,10 +529,20 @@ func sceneYears(scenes []SatelliteScene) string {
 // SatelliteScene is one satellite scene a catalog offered: its identity, when it was
 // taken, how cloudy it is, where its imagery is, and the area it covers.
 type SatelliteScene struct {
-	ID                string
-	Date              time.Time
-	CloudCoverPercent float64
-	ImageURL          string
+	ID   string
+	Date time.Time
+
+	// Imagery is the source the scene came from.
+	Imagery ImagerySource
+
+	// CloudCoverPercent is how much of the scene cloud covers.
+	// CloudCoverEstimated says it is an estimate — CBERS-4A scenes carry
+	// no cloud metadata in the INPE catalog, so theirs is estimated from
+	// the thumbnail the catalog publishes — and not a measured value.
+	CloudCoverPercent   float64
+	CloudCoverEstimated bool
+
+	ImageURL string
 
 	// Footprint is the bounding box of the scene: a quick pre-filter for
 	// coverage, never the coverage itself — a scene is a rotated strip, so
@@ -502,6 +589,12 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].CloudCoverPercent != ordered[j].CloudCoverPercent {
 			return ordered[i].CloudCoverPercent < ordered[j].CloudCoverPercent
+		}
+		// Equal cloud — common with the estimated cloud of CBERS-4A
+		// scenes, where several scenes estimate at zero — prefers the
+		// most recent scene.
+		if !ordered[i].Date.Equal(ordered[j].Date) {
+			return ordered[i].Date.After(ordered[j].Date)
 		}
 		return ordered[i].ID < ordered[j].ID
 	})
@@ -876,10 +969,15 @@ type ComposeRequest struct {
 	Area          BoundingBox
 	Style         BuildStyle
 	Labels        LabelMode
-	Features      []VectorFeature
-	Destination   string
-	Name          string
-	Attribution   string
+
+	// Imagery is the source of the base image: a CBERS-4A canvas is
+	// colour-corrected before the features are drawn over it, because the
+	// raw product is washed out; any other source is drawn as it is.
+	Imagery     ImagerySource
+	Features    []VectorFeature
+	Destination string
+	Name        string
+	Attribution string
 }
 
 // BuildStage is one step of a build, in the words progress shows.
@@ -965,6 +1063,10 @@ func (t TransferProgress) Remaining() (time.Duration, bool) {
 type GeoDataBuildSummary struct {
 	Area  BoundingBox
 	Style BuildStyle
+
+	// Imagery is the imagery source asked for, which the scenes of the
+	// detail map may not match when CBERS-4A fell back to Sentinel-2.
+	Imagery ImagerySource
 
 	// DetailArea is the track grown by the margin: where the base map
 	// under the request's name is built, at the detail of before, and
@@ -1057,6 +1159,87 @@ func SceneWarnings(scenes []SatelliteScene) []string {
 			warnings = append(warnings, fmt.Sprintf("the mosaic mixes scenes from %s to %s; seams between seasons may show",
 				first.Format("2006-01-02"), last.Format("2006-01-02")))
 		}
+	}
+	return warnings
+}
+
+// cbersArchiveCoverage is the extent the INPE CBERS-4A fused archive
+// declares for itself: South America. It is only used to not ask the
+// catalog where it cannot answer — a detail area outside it falls back to
+// Sentinel-2 with the reason named — never to embed data of a region or to
+// change behaviour anywhere else (021-cbers-imagery, research item 8).
+var cbersArchiveCoverage = BoundingBox{
+	MinLatitude:  -34.6,
+	MaxLatitude:  6.0,
+	MinLongitude: -74.9,
+	MaxLongitude: -34.0,
+}
+
+// CBERSArchiveCovers reports whether area reaches into the coverage the
+// CBERS-4A archive declares. A partially covered area is asked about
+// anyway: the scenes themselves decide, and one that does not cover the
+// detail area falls back like any other unusable scene.
+func CBERSArchiveCovers(area BoundingBox) bool {
+	return area.MinLatitude <= cbersArchiveCoverage.MaxLatitude &&
+		area.MaxLatitude >= cbersArchiveCoverage.MinLatitude &&
+		area.MinLongitude <= cbersArchiveCoverage.MaxLongitude &&
+		area.MaxLongitude >= cbersArchiveCoverage.MinLongitude
+}
+
+// ImageryFallbackReason is why a build that asked for CBERS-4A built its
+// detail map from Sentinel-2 instead, in the words the warning uses.
+type ImageryFallbackReason string
+
+const (
+	// ImageryFallbackOutsideCoverage is a detail area outside the South
+	// America coverage the CBERS-4A archive declares.
+	ImageryFallbackOutsideCoverage ImageryFallbackReason = "the detail area is outside the South America coverage of the CBERS-4A archive"
+
+	// ImageryFallbackNoScene is an archive with no scene covering the
+	// detail area within the cloud limit: the published fused archive is
+	// sparse, so this is a normal outcome, not an error.
+	ImageryFallbackNoScene ImageryFallbackReason = "no CBERS-4A scene covers the detail area within the cloud limit (the published archive is sparse)"
+
+	// ImageryFallbackCatalogUnavailable is the INPE catalog not answering,
+	// or answering something that cannot be read.
+	ImageryFallbackCatalogUnavailable ImageryFallbackReason = "the INPE catalog could not be reached or read"
+)
+
+// ImageryFallbackWarning is what the summary says when CBERS-4A was asked
+// for and the detail map was built from Sentinel-2 instead: the fallback is
+// declared, with its reason, never silent.
+func ImageryFallbackWarning(reason ImageryFallbackReason) string {
+	return fmt.Sprintf("no usable CBERS-4A scene for the detail area (%s); the detail map uses Sentinel-2 imagery instead", reason)
+}
+
+// cbersSceneAgeWarning is how old a CBERS-4A scene may be before a warning
+// names its age: the archive is sparse, so an old clean scene may be the
+// only one, and the user should know the imagery predates the track.
+const cbersSceneAgeWarning = 365 * 24 * time.Hour
+
+// ImageryWarnings is what is worth warning about in the imagery of a
+// finished build, beyond SceneWarnings: a CBERS-4A detail scene older than
+// a year, and a detail map and surroundings map from different imagery
+// sources, whose colors may differ where they meet. now is when the build
+// ran, for the age of the scene.
+func ImageryWarnings(detail, surroundings []SatelliteScene, now time.Time) []string {
+	var warnings []string
+	if scenesImagery(detail) == ImageryCBERS {
+		for _, scene := range detail {
+			if now.Sub(scene.Date) > cbersSceneAgeWarning {
+				warnings = append(warnings, fmt.Sprintf(
+					"the CBERS-4A scene %s is from %s, over a year old; the published archive is sparse, and it was the usable scene for the detail area",
+					scene.ID, scene.Date.Format("2006-01-02")))
+			}
+		}
+	}
+	if len(detail) > 0 && len(surroundings) > 0 && scenesImagery(detail) != scenesImagery(surroundings) {
+		detailFirst, _ := sceneDates(detail)
+		surroundingsFirst, _ := sceneDates(surroundings)
+		warnings = append(warnings, fmt.Sprintf(
+			"the detail map uses %s imagery (%s) and the surroundings %s imagery (%s); colors may differ where they meet",
+			imageryName(detail), detailFirst.Format("2006-01-02"),
+			imageryName(surroundings), surroundingsFirst.Format("2006-01-02")))
 	}
 	return warnings
 }

@@ -59,7 +59,7 @@ func executeBuildReporting(t *testing.T, terminal bool, reports []domain.GeoData
 
 	path := filepath.Join(t.TempDir(), "track.gpx")
 	require.NoError(t, os.WriteFile(path, []byte("irrelevant, the service is mocked"), 0o600))
-	cmd := cli.NewGeoDataBuildCommand(mockedService, domain.BuildStyleHybrid, domain.LabelModePlaces, 6, 20,
+	cmd := cli.NewGeoDataBuildCommand(mockedService, domain.BuildStyleHybrid, domain.LabelModePlaces, domain.ImagerySentinel, 6, 20,
 		cli.WithTerminalCheck(func(io.Writer) bool { return terminal }))
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)

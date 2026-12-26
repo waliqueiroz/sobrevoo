@@ -153,6 +153,16 @@ func domainBuildStyle(style config.BuildStyle) domain.BuildStyle {
 	}
 }
 
+// domainImagerySource is the imagery "geodata build" builds the detail map
+// from when the user chooses none (021-cbers-imagery): Sentinel-2, unless
+// the configuration says CBERS-4A.
+func domainImagerySource(imagery config.ImagerySource) domain.ImagerySource {
+	if imagery == config.ImageryCBERS {
+		return domain.ImageryCBERS
+	}
+	return domain.ImagerySentinel
+}
+
 // domainLabelMode is whether "geodata build" draws place names on the base
 // map it makes when the user chooses nothing (018-geo-data-build).
 func domainLabelMode(labels config.LabelMode) domain.LabelMode {
