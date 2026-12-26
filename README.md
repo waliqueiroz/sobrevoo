@@ -135,51 +135,49 @@ Surroundings map registered as "sp-surroundings" (/home/voce/.sobrevoo/data/sp-s
 Elevation registered as "sp-elevation" (/home/voce/.sobrevoo/data/sp-elevation.tif), covering lat [-23.950000, -23.170000], lon [-47.080000, -46.235000]
 ```
 
-No terminal, as linhas do download e da leitura do recorte são reescritas
-enquanto andam, com o tempo restante; acima ficam como terminam. Numa
-construção seguinte na mesma região, o recorte vem do cache e a leitura diz
-a data em que ele foi baixado (`Sudeste, cached on 2026-12-20`).
+No terminal, as linhas do download e da leitura do recorte se atualizam no
+lugar enquanto andam, com o tempo restante; no exemplo, elas aparecem como
+ficam no fim. Numa construção seguinte na mesma região, o recorte vem do
+cache, e a linha da leitura diz a data em que ele foi baixado
+(`Sudeste, cached on 2026-12-20`).
 
 O `geodata build` é o único comando que acessa a rede, e só quando você o
-invoca: ele baixa a imagem de satélite Sentinel-2 mais limpa que cobre a
-área (a cena de menor nuvem, até 20% por padrão), as ruas, águas e nomes de
-lugares do OpenStreetMap e o relevo do Copernicus DEM GLO-30 — tudo dado
-aberto, com a atribuição gravada no arquivo —, constrói o mapa e o relevo
-com o GDAL e já os registra, como `sp` e `sp-elevation`, prontos para o
-voo. Os arquivos ficam em `~/.sobrevoo/data/`; o que foi baixado no caminho
-fica em `~/.sobrevoo/cache/`, para uma construção seguinte sobre a mesma
-área não baixar tudo de novo. As ruas, águas e nomes vêm de um recorte
-`.osm.pbf` da [Geofabrik](https://download.geofabrik.de): o `build` escolhe
-sozinho a menor região que cobre a área, baixa o recorte uma vez, com o
-progresso do download na tela, e filtra a área localmente. No Brasil, a
-menor divisão é a região: o Nordeste inteiro tem uns 450 MB. Um trajeto
-que cruza a divisa entre duas regiões (Bahia e Minas, por exemplo) baixa as
-duas vizinhas, Nordeste e Sudeste, e junta o que cada uma tem, sem repetir
-o que está nas duas. O país inteiro (o Brasil tem uns 2,1 GB) só é baixado
-quando nenhuma combinação de até três regiões menores cobre a área, e o
-build avisa o tamanho antes de começar o download. As
-construções seguintes na mesma região reaproveitam o recorte do cache por
-30 dias, sem rede para as ruas, mas leem o arquivo inteiro de novo a cada
-build; `sobrevoo cache list` mostra o que está guardado e
-`sobrevoo cache clear --confirm` apaga. Um download que para de receber
-dados por 60 segundos é interrompido e retomado de onde parou no build
-seguinte. Não rode dois builds na mesma região ao mesmo tempo, nem um
-`cache clear` durante um build: como o registro, o cache não tem trava. A área construída é a do trajeto expandida
-por uma margem (6 km por padrão, `--margin`) somada a tudo que a câmera do
-`fly` enxerga com os padrões dele: a abertura e o fechamento mostram o
-trajeto inteiro de longe, então um único `build` já basta para o `fly`
-padrão. Para isso o `build` registra dois mapas: `sp`, o de detalhe, só do
-trajeto com a margem, com a mesma resolução de antes e as ruas e nomes, e
-`sp-surroundings`, o entorno mais grosso, só com a imagem ou o relevo, para
-a abertura e o fechamento. O `fly` usa o de detalhe onde ele cobre (perto
-do trajeto) e o entorno no resto; com `--base-map sp` ele usa só o de
-detalhe e não cobre a abertura. Para um mapa de detalhe mais nítido dentro
-da extensão que o arquivo do INPE declara, `--imagery cbers` usa a imagem de 2 m do satélite brasileiro
-CBERS-4A (INPE) no lugar da Sentinel-2 de 10 m, com a correção de cor que o
-produto cru pede; o arquivo publicado é esparso, então quando nenhuma cena
-utilizável cobre a área o build usa Sentinel-2 mesmo assim e avisa no resumo
-e na proveniência — nunca em silêncio. As opções de estilo e as demais flags
-estão na [referência do `geodata`](#geodata).
+invoca. Ele baixa dados abertos da área do trajeto (a imagem de satélite
+Sentinel-2 mais limpa, as ruas, águas e nomes de lugares do OpenStreetMap e
+o relevo do Copernicus DEM GLO-30), constrói o mapa e o relevo com o GDAL e
+já os registra, prontos para o voo. A atribuição de cada fonte fica gravada
+no próprio arquivo.
+
+Os nomes dos arquivos e dos registros vêm do `--name`. Com `--name sp`, como
+no exemplo, o build grava três arquivos em `~/.sobrevoo/data/` e registra
+cada um com o nome do arquivo:
+
+| Registro | Arquivo | O que é |
+|---|---|---|
+| `sp` | `sp.mbtiles` | o mapa de detalhe, com imagem, ruas, águas e nomes, só em volta do trajeto |
+| `sp-surroundings` | `sp-surroundings.mbtiles` | o mapa de entorno, só com a imagem (ou só o relevo sombreado, no estilo `map`), numa área bem maior e com menos resolução |
+| `sp-elevation` | `sp-elevation.tif` | o relevo da área inteira |
+
+Com `--name serra`, os registros seriam `serra`, `serra-surroundings` e
+`serra-elevation`.
+
+São dois mapas porque a câmera não fica sempre perto do trajeto: a abertura
+e o fechamento do vídeo mostram o trajeto inteiro de longe. Por isso a área
+que o build constrói é a do trajeto com uma margem (6 km por padrão,
+`--margin`), somada a tudo o que a câmera do `fly` enxerga com os padrões
+dele. O mapa de
+detalhe cobre só o trajeto com a margem, em alta resolução. O de entorno
+cobre a área inteira, mais grosso e sem ruas nem nomes, que de longe não
+apareceriam. No voo, o Sobrevoo usa sozinho o de detalhe perto do trajeto e
+o de entorno no resto, então um único `build` já basta para o `fly` padrão.
+Escolher só o de detalhe, com `--base-map sp`, faz o voo ser recusado
+(código `19`), porque ele não cobre a abertura nem o fechamento.
+
+O que foi baixado no caminho fica em `~/.sobrevoo/cache/`, para que uma
+construção seguinte na mesma região não baixe tudo de novo. Os estilos de
+mapa, a imagem de 2 m do satélite brasileiro CBERS-4A (`--imagery cbers`),
+a origem das ruas e o funcionamento do cache estão na
+[referência do `geodata build`](#geodata-build).
 
 Se preferir trazer os arquivos prontos — um mapa que você já tem, outra
 imagem, outro relevo —, os formatos aceitos são estes:
@@ -215,9 +213,9 @@ Sobrevoo, cada um com um nome escolhido por você. Ele só guarda o caminho do
 arquivo e a área que ele cobre — o arquivo continua onde está e não pode ser
 movido depois (se for, remova o registro com `geodata remove` e registre o
 arquivo de novo). O registro fica em
-`~/.sobrevoo/registry.json`. Quem construiu com o `geodata build` já tem os
-dois registrados e pode pular direto para a conferência; registrar na mão é
-para os arquivos trazidos prontos:
+`~/.sobrevoo/registry.json`. Quem construiu com o `geodata build` já tem o
+mapa e o relevo registrados e pode pular direto para a conferência.
+Registrar na mão é para os arquivos trazidos prontos:
 
 ```console
 $ sobrevoo geodata register ~/mapas/sp-satelite.mbtiles --name sp-mapa
@@ -381,27 +379,28 @@ o quadro mostra uma **hachura cinza**; onde o relevo não tem valor, um
 
 ### Sobreposições de tela
 
-Fixos na tela, por cima do terreno, o vídeo mostra, lado a lado numa faixa
-horizontal no alto, os blocos ligados — sem nenhum painel atrás, o texto
-direto sobre a imagem, cada um numa coluna de mesma largura, sempre na
-mesma ordem (velocidade, elevação, distância, ganho, tempo decorrido),
-qualquer que seja a ordem pedida em `--overlay-blocks`. Dentro de cada
-bloco, de cima para baixo: o rótulo por extenso ("Distância", "Elevação",
-"Ganho", "Tempo decorrido", "Velocidade"), o valor num corpo bem maior, e a
-unidade — o tempo decorrido, sem unidade, mostra só as duas primeiras
-linhas. Por padrão vêm ligados a velocidade, a elevação no ponto do
-marcador e a distância percorrida até ele; o ganho acumulado até o
-marcador e o tempo decorrido da atividade existem, mas não vêm ligados por
-padrão — só aparecem para quem pedir por nome em `--overlay-blocks`. Na
-parte de baixo, sempre que a elevação está disponível, um perfil de
-elevação do trajeto inteiro, com um marcador que avança com o voo, se
-destaca do terreno por um contorno, como o texto. A velocidade é a média
-numa janela de tempo fixa de 30 segundos em torno do marcador, nunca a
-velocidade instantânea entre dois pontos consecutivos do GPS, que
-oscilaria demais para ser lida. Os valores vêm só do trajeto, nunca do
-relevo registrado; o ganho acumulado do último quadro é exatamente o
-ganho de elevação que o `inspect` relata para o mesmo trajeto, com os
-mesmos níveis de tratamento.
+As sobreposições ficam fixas na tela, por cima do terreno. No alto, numa
+faixa horizontal, ficam os blocos de números, lado a lado, em colunas de
+mesma largura e com o texto direto sobre a imagem, sem painel atrás. Cada
+bloco mostra, de cima para baixo, o rótulo por extenso, o valor em letra bem
+maior e a unidade (o tempo decorrido não tem unidade). Os blocos aparecem
+sempre nesta ordem, qualquer que seja a ordem pedida em `--overlay-blocks`:
+"Velocidade", "Elevação", "Distância", "Ganho" e "Tempo decorrido".
+
+Na parte de baixo, sempre que o trajeto tem elevação, fica o perfil de
+elevação do trajeto inteiro, com um marcador que avança com o voo. Como o
+texto, ele tem um contorno que o destaca do terreno.
+
+Por padrão aparecem a velocidade, a elevação no ponto do marcador, a
+distância percorrida até ele e o perfil. O ganho acumulado até o marcador e
+o tempo decorrido da atividade só aparecem se você os pedir pelo nome em
+`--overlay-blocks`.
+
+Todos os valores vêm do trajeto, nunca do relevo registrado. A velocidade é
+a média de uma janela de 30 segundos em torno do marcador, e não a
+velocidade entre dois pontos seguidos do GPS, que oscilaria demais para ser
+lida. O ganho acumulado no último quadro é o mesmo ganho de elevação que o
+`inspect` mostra para o trajeto, com os mesmos níveis de tratamento.
 
 | Flag | Valores | Padrão | O que faz |
 |---|---|---|---|
@@ -458,13 +457,13 @@ JPEG e PNG são aceitos; HEIC, não.
 | `--photos` | diretório ou arquivo (repetível) | — | Fotos do trajeto, casadas pela hora do EXIF |
 | `--photo-mode` | `overlay`, `pause` | `overlay` | `overlay`: o cartão aparece sobre o voo em movimento; `pause`: o voo congela em cada foto enquanto o cartão está na tela (o vídeo fica mais longo) |
 | `--photo-duration` | segundos | `1.6` (overlay), `2` (pause) | Quanto tempo cada cartão fica na tela |
-| `--photo-time-shift` | duração com sinal, ex. `+1h`, `--photo-time-shift=-90s` | `0` | Correção para relógio de câmera fora da hora: somada antes de casar com o trajeto somente às fotos sem offset gravado e sem carimbo de hora GPS (essas já têm hora absoluta e ficam intactas) |
+| `--photo-time-shift` | duração com sinal, ex. `+1h`, `--photo-time-shift=-90s` | `0` | Corrige o relógio da câmera adiantado ou atrasado: é somada à hora da foto antes de casá-la com o trajeto. Só vale para fotos sem fuso gravado e sem carimbo de hora GPS; as que têm um dos dois já trazem a hora absoluta e não mudam |
 
 As mesmas flags valem em `render frame` e `render all`. O `video` não
-precisa delas: os quadros desenhados dizem quantos o conjunto tem, então
-um conjunto do modo `pause` junta inteiro sem repetir as flags.
-Sem `--photos`, o vídeo é exatamente o de sempre. Fotos pedem um trajeto
-com horários: sem eles, não há relógio para casar (código `68`).
+precisa delas: os próprios quadros dizem quantos são, então um conjunto
+desenhado no modo `pause` é montado inteiro sem repeti-las. Sem `--photos`,
+o vídeo sai sem cartões nem ícones de câmera. As fotos pedem um trajeto com
+horários, porque sem eles não há relógio para casar (código `68`).
 
 ### Saída
 
@@ -685,64 +684,9 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
 - **`elevation`** lê a elevação de uma coordenada (`--lat` de -90 a 90 e
   `--lon` de -180 a 180, ambas obrigatórias, em graus decimais), ou diz que o
   arquivo não tem valor para aquele ponto.
-- **`build`** constrói e registra o mapa base e o relevo da área em volta de
-  um trajeto, a partir de dados abertos — é o único comando que acessa a
-  rede, e exige o GDAL instalado (conferido antes de qualquer download).
-  `--name` é obrigatória: o mapa é registrado com esse nome e o relevo como
-  `<nome>-elevation`, em `~/.sobrevoo/data/`. `--style` escolhe o mapa:
-  `hybrid` (o padrão; imagem de satélite Sentinel-2 com ruas, águas e nomes
-  de lugares do OpenStreetMap desenhados por cima), `satellite` (só a
-  imagem) ou `map` (ruas sobre um relevo sombreado, sem imagem de
-  satélite). `--only` constrói só o mapa (`base-map`), só o relevo
-  (`elevation`) ou os dois (`both`, o padrão). `--labels none` omite os
-  nomes de lugares. `--margin` é a margem em quilômetros em volta da área
-  do trajeto (6 por padrão); a área construída é essa somada ao que a
-  câmera do `fly` padrão enxerga, em dois mapas: o de detalhe (`<nome>`),
-  da área da margem, com a resolução de sempre, e o de entorno
-  (`<nome>-surroundings`), do resto, mais grosso. As ruas e os nomes são
-  desenhados só no de detalhe: na abertura, vista de longe, eles aparecem
-  só num retângulo em volta do trajeto. `--imagery` escolhe a imagem de
-  satélite do mapa de detalhe: `sentinel` (o padrão; Sentinel-2, 10 m por
-  pixel, o mundo todo) ou `cbers` (CBERS-4A/WPM do INPE, 2 m por pixel,
-  só dentro da extensão que o arquivo declara). A imagem crua do CBERS-4A é lavada e arroxeada, então
-  o build aplica a correção de cor calibrada (esticamento de percentis por
-  canal e saturação) só nela; franjas azul/magenta da fusão em vegetação
-  escura continuam visíveis, porque estão na fonte. O arquivo publicado é
-  esparso — sobre um trajeto real havia cinco cenas desde 2023 — e o
-  catálogo do INPE não informa a nuvem das cenas: o build estima a nuvem de
-  cada candidata pela miniatura que o catálogo publica, sobre a área de
-  detalhe, e o `--max-cloud` vale para essa estimativa, marcada como
-  estimada no resumo; uma cena com mais de um ano gera aviso de idade. O
-  mapa de entorno continua Sentinel-2, e o resumo avisa que as cores podem
-  mudar onde os dois se encontram. Se nenhuma cena CBERS-4A utilizável cobre
-  a área de detalhe — fora da extensão que o arquivo declara, arquivo sem cena limpa o
-  bastante, ou catálogo do INPE fora do ar — o build não falha: constrói o
-  detalhe com Sentinel-2, avisa o motivo no resumo e grava a verdade na
-  proveniência e na atribuição. `--imagery cbers` com `--style map` ou
-  `--only elevation` é recusado antes de baixar qualquer coisa, porque não
-  há imagem para a opção valer. O servidor do INPE é lento: a janela de uma
-  cena leva minutos para baixar, e o mapa de detalhe CBERS-4A fica bem mais
-  pesado que o Sentinel-2, porque as peças em PNG guardam a textura de 2 m.
-  A volta para a Sentinel-2 vale só para a busca: se a cena CBERS-4A já
-  escolhida não puder ser baixada, o build falha, e a mensagem de erro
-  lembra que `--imagery sentinel` constrói a mesma área de detalhe.
-  `--max-cloud` é a
-  maior cobertura de nuvem que a cena de satélite pode ter, em porcentagem
-  (20 por padrão); a cena escolhida é sempre a de menor nuvem que cobre a
-  área — se nenhuma cobre sozinha, duas complementares são combinadas, e
-  se nem assim, até 25 cenas em mosaico; se nem o mosaico cobre, o comando
-  recusa sem construir o mapa. Sem `--force`, um nome já registrado, uma
-  área já coberta pelos dados registrados ou um arquivo de destino já
-  existente em `~/.sobrevoo/data/` recusa a construção antes de baixar
-  qualquer coisa; com `--force`, os arquivos e registros do mesmo nome são
-  substituídos. Uma área de construção acima de 100.000 km² também é
-  recusada antes de baixar: divida o trajeto. Perto do teto, a construção
-  baixa centenas de megabytes e o relevo sozinho passa de 400 MB; o
-  começo do build mostra o tamanho da área. O relevo
-  é construído e registrado primeiro: se o mapa falhar depois, o relevo
-  fica registrado e o erro diz isso. Avisos no resumo apontam uma cena com
-  nuvem acima de 10% ou uma área com poucas ruas mapeadas. Um trajeto que
-  cruza o meridiano de 180° não pode ser construído.
+- **`build`** constrói e registra, a partir de dados abertos, os mapas e o
+  relevo da área em volta de um trajeto. É o único comando que acessa a
+  rede, e está descrito em [`geodata build`](#geodata-build), abaixo.
 
 ```console
 $ sobrevoo geodata list
@@ -772,6 +716,94 @@ O resumo do `slice` explica o nível de detalhe escolhido para o mapa: o
 ideal para a menor distância em que a câmera passa, limitado ao que o arquivo
 oferece.
 
+#### `geodata build`
+
+O `build` exige o GDAL instalado, e confere isso antes de baixar qualquer
+coisa. `--name` é obrigatória e dá nome a tudo o que ele grava em
+`~/.sobrevoo/data/`: o mapa de detalhe fica registrado como `<nome>`, o de
+entorno como `<nome>-surroundings` e o relevo como `<nome>-elevation` (veja
+o exemplo em [O mapa base e o relevo](#2-o-mapa-base-e-o-relevo)).
+
+**O que construir.** `--style` escolhe o mapa: `hybrid` (o padrão; imagem de
+satélite com as ruas, águas e nomes de lugares do OpenStreetMap desenhados
+por cima), `satellite` (só a imagem) ou `map` (ruas sobre um relevo
+sombreado, sem imagem de satélite). `--only` constrói só os mapas
+(`base-map`), só o relevo (`elevation`) ou tudo (`both`, o padrão).
+`--labels none` omite os nomes de lugares.
+
+**A área.** É a do trajeto com a margem de `--margin` quilômetros (6 por
+padrão) somada ao que a câmera do `fly` padrão enxerga. O mapa de detalhe
+cobre o trajeto com a margem, e o de entorno, a área inteira, em resolução
+menor. As ruas e os nomes só são desenhados no de detalhe, então, na
+abertura, vista de longe, eles aparecem só num retângulo em volta do
+trajeto. No estilo `map`, o entorno é só o relevo sombreado. Uma área acima
+de 100.000 km² é recusada antes de baixar qualquer coisa: divida o trajeto.
+Perto desse teto, a construção baixa centenas de megabytes, e o relevo
+sozinho passa de 400 MB; o começo do build mostra o tamanho da área. Um
+trajeto que cruza o meridiano de 180° não pode ser construído.
+
+**A imagem de satélite.** Por padrão é a Sentinel-2, de 10 m por pixel, que
+cobre o mundo todo. O build escolhe a cena de menor nuvem que cobre a área,
+até o limite de `--max-cloud` (20% por padrão). Se nenhuma cobre sozinha,
+combina duas complementares, e, se nem assim, até 25 cenas em mosaico. Se
+nem o mosaico cobre, o comando recusa sem construir o mapa. O resumo avisa
+quando a cena escolhida tem mais de 10% de nuvem.
+
+**A imagem do CBERS-4A.** `--imagery cbers` troca a imagem do mapa de
+detalhe pela do satélite brasileiro CBERS-4A (INPE), de 2 m por pixel, mais
+nítida, mas só disponível na área que o catálogo do INPE declara cobrir. O
+mapa de entorno continua com a Sentinel-2, e o resumo avisa que as cores
+podem mudar onde os dois se encontram.
+
+- **Cor:** a imagem crua do CBERS-4A sai lavada e arroxeada, então o build
+  aplica nela uma correção de cor calibrada (esticamento de percentis por
+  canal e saturação). Franjas azuis e magenta em vegetação escura continuam
+  visíveis, porque estão na própria fonte.
+- **Nuvem:** o acervo é esparso (pode haver só algumas cenas em vários anos
+  sobre o mesmo lugar), e o catálogo não informa a nuvem de cada uma. O
+  build estima a nuvem de cada candidata pela miniatura que o catálogo
+  publica, sobre a área de detalhe, e o `--max-cloud` vale para essa
+  estimativa, marcada como estimada no resumo.
+  Uma cena com mais de um ano gera um aviso de idade.
+- **Sem cena utilizável:** se nenhuma cena cobre a área de detalhe (fora da
+  área do catálogo, nenhuma limpa o bastante ou o catálogo fora do ar), o
+  build não falha: constrói o detalhe com a Sentinel-2, diz o motivo no
+  resumo e registra a imagem usada de fato na proveniência e na atribuição.
+  Essa troca vale só para a busca. Se a cena já escolhida não puder ser
+  baixada, o build falha, e a mensagem lembra que `--imagery sentinel`
+  constrói a mesma área.
+- **Tempo e tamanho:** o servidor do INPE é lento, cada cena leva minutos
+  para baixar, e o mapa de detalhe fica bem mais pesado que o da Sentinel-2,
+  porque as peças em PNG guardam a textura de 2 m.
+- **Recusas:** `--imagery cbers` com `--style map` ou com `--only elevation`
+  é recusado antes de baixar qualquer coisa, porque não há imagem de
+  satélite para trocar.
+
+**As ruas, águas e nomes.** Vêm de um recorte `.osm.pbf` da
+[Geofabrik](https://download.geofabrik.de). O build escolhe sozinho a menor
+região que cobre a área, baixa o recorte uma vez, com o progresso na tela, e
+filtra a área localmente. No Brasil, a menor divisão é a região: o Nordeste
+inteiro tem uns 450 MB. Um trajeto que cruza a divisa entre duas regiões
+(Bahia e Minas, por exemplo) baixa as duas, Nordeste e Sudeste, e junta o
+que cada uma tem, sem repetir o que está nas duas. O país inteiro (o Brasil
+tem uns 2,1 GB) só é baixado quando nenhuma combinação de até três regiões
+menores cobre a área, e o build avisa o tamanho antes do download. O resumo
+avisa quando a área tem poucas ruas mapeadas.
+
+**O cache.** As construções seguintes na mesma região reaproveitam o recorte
+do cache por 30 dias, sem rede para as ruas, mas leem o arquivo inteiro de
+novo a cada build. Um download que fica 60 segundos sem receber dados é
+interrompido e retomado de onde parou no build seguinte. O cache não tem
+trava, como o registro: não rode dois builds na mesma região ao mesmo tempo,
+nem um `cache clear` durante um build. Veja [`cache`](#cache).
+
+**Recusas e `--force`.** Sem `--force`, o build recusa, antes de baixar
+qualquer coisa, um nome já registrado, uma área já coberta pelos dados
+registrados ou um arquivo de destino que já existe em `~/.sobrevoo/data/`.
+Com `--force`, os arquivos e registros de mesmo nome são substituídos. O
+relevo é construído e registrado primeiro: se o mapa falhar depois, o relevo
+continua registrado, e o erro diz isso.
+
 ### `cache`
 
 ```sh
@@ -785,10 +817,10 @@ reaproveitar numa construção seguinte — acima de tudo os recortes
 arquivos registrados: limpar um nunca mexe no outro, e nenhum registro
 aponta para o cache.
 
-- **`list`** mostra o que o cache guarda — cada recorte, um download
-  interrompido (que o próximo `build` retoma de onde parou), o índice de
-  regiões e respostas antigas do Overpass, que não é mais usado — e o
-  tamanho de cada um.
+- **`list`** mostra o que o cache guarda e o tamanho de cada item: os
+  recortes, um download interrompido (que o próximo `build` retoma de onde
+  parou), o índice de regiões e, se houver, respostas do Overpass gravadas
+  por versões antigas do Sobrevoo, que o `build` não usa mais.
 - **`clear`** apaga tudo o que o cache guarda. Sem `--confirm`, não apaga
   nada e diz quanto seria apagado; não há pergunta interativa.
 
@@ -852,12 +884,13 @@ aparência e de sobreposição e as de fotos (`--photos`, `--photo-mode`,
 `--photo-duration` e `--photo-time-shift`, descritas em
 [Fotos do trajeto](#fotos-do-trajeto)).
 
-- **`render frame`** desenha um quadro só: `--number` (obrigatória, de 0 ao
-  total de quadros do vídeo menos 1) num PNG em `--output` (obrigatória).
-  Sem fotos, ou no modo `overlay`, o vídeo tem os mesmos quadros do plano.
-  No modo `pause`, os quadros congelados das pausas também têm número, então
-  há mais números que quadros no plano, e o quadro sai idêntico ao de mesmo
-  número no `render all` com as mesmas flags.
+- **`render frame`** desenha um quadro só, o de número `--number`
+  (obrigatória, de 0 ao total de quadros do vídeo menos 1), num PNG em
+  `--output` (obrigatória). A numeração é a dos quadros do vídeo: sem fotos
+  ou no modo `overlay`, ela é a mesma do plano; no modo `pause`, os quadros
+  congelados das pausas também contam, e o vídeo tem mais quadros que o
+  plano. O quadro sai idêntico ao de mesmo número no `render all` com as
+  mesmas flags.
 - **`render all`** desenha todos, como `frame_000000.png`,
   `frame_000001.png`, ..., no diretório `--output` (obrigatória; criado se
   não existir), com o progresso na tela.
