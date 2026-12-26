@@ -83,3 +83,11 @@
 - [x] T023 Falha ao ler a janela da cena CBERS escolhida nomeia
   `--imagery sentinel` no erro; fallback também na leitura fica para uma
   próxima etapa.
+
+## Fase 7: Segunda rodada do review do PR #8 (2026-12-26)
+
+- [x] T024 Timeout da miniatura não é interrupção: quando o timeout
+  próprio da miniatura vence com o build vivo, a falha é de download
+  contada (a próxima candidata é estimada e, sem estimativa, o fallback
+  declarado vale), sem embrulhar a sentinela de interrupção; testes com
+  segunda candidata utilizável e `NotErrorIs` de interrupção.

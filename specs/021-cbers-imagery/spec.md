@@ -189,7 +189,9 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
   timeout próprio por miniatura e parada após três falhas seguidas; se
   nenhuma candidata deu estimativa, o motivo do fallback é o catálogo
   inacessível — nunca "nenhuma cena dentro do limite de nuvem" quando
-  nenhuma nuvem foi estimada.
+  nenhuma nuvem foi estimada. O timeout da miniatura é uma falha contada
+  como qualquer outra, nunca uma interrupção do build: quem interrompe é
+  só o usuário, e só a interrupção dele não cai no fallback.
 - Servidor do INPE lento nos range requests da janela: timeout e retry do
   GDAL mais folgados para a fonte CBERS, progresso honesto por estágio
   nomeando a cena sendo lida; a cena inteira (5,44 GB) nunca é baixada —
