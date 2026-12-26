@@ -171,6 +171,18 @@ const (
 	LabelModeNone   LabelMode = "none"
 )
 
+// ImagerySource is the satellite imagery "geodata build" builds the detail
+// map from when the user does not choose one (021-cbers-imagery): Sentinel-2,
+// the default, or CBERS-4A, the sharper 2 m imagery of the INPE archive. It
+// belongs to this package, not to the domain: the composition root maps it
+// to domain.ImagerySource where it is needed.
+type ImagerySource string
+
+const (
+	ImagerySentinel ImagerySource = "sentinel"
+	ImageryCBERS    ImagerySource = "cbers"
+)
+
 // PhotoMode is how photo cards meet the flight when the user does not
 // choose otherwise (020-track-photos). The composition root maps it to the
 // domain's own type.
@@ -194,10 +206,11 @@ type PhotoDefaults struct {
 // otherwise (018-geo-data-build): a hybrid base map with place names, over
 // the track's area expanded by MarginKilometers on every side, from a
 // satellite scene with at most MaxCloudPercent of cloud cover. The
-// composition root maps Style and Labels to the domain's own types.
+// composition root maps Style, Labels and Imagery to the domain's own types.
 type BuildDefaults struct {
 	Style            BuildStyle
 	Labels           LabelMode
+	Imagery          ImagerySource
 	MarginKilometers float64
 	MaxCloudPercent  float64
 }
@@ -301,7 +314,7 @@ func Load() (Config, error) {
 		RegistryPath:         filepath.Join(home, registryDir, registryFileName),
 		DataDirectory:        filepath.Join(home, registryDir, dataDirName),
 		CacheDirectory:       filepath.Join(home, registryDir, cacheDirName),
-		BuildDefaults:        BuildDefaults{Style: BuildStyleHybrid, Labels: LabelModePlaces, MarginKilometers: 6, MaxCloudPercent: 20},
+		BuildDefaults:        BuildDefaults{Style: BuildStyleHybrid, Labels: LabelModePlaces, Imagery: ImagerySentinel, MarginKilometers: 6, MaxCloudPercent: 20},
 		PhotoDefaults:        PhotoDefaults{Mode: PhotoModeOverlay, CardSeconds: 1.6, PauseSeconds: 2},
 		CameraTuning:         cameraTuning(),
 		SliceTuning:          sliceTuning(),

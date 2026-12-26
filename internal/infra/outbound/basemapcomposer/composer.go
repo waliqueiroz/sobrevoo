@@ -97,6 +97,9 @@ func (c Composer) Compose(ctx context.Context, request domain.ComposeRequest) er
 	if request.Style == domain.BuildStyleMap {
 		tintHillshade(canvas)
 	}
+	if request.Imagery == domain.ImageryCBERS {
+		correctCBERSColor(canvas)
+	}
 	if request.Style != domain.BuildStyleSatellite {
 		drawFeatures(canvas, projection, request)
 	}
@@ -161,6 +164,90 @@ func tintHillshade(canvas *image.RGBA) {
 		canvas.Pix[i+2] = clampByte(float64(landColor.B) * factor)
 		canvas.Pix[i+3] = 255
 	}
+}
+
+// The color correction of CBERS-4A imagery, calibrated on the real scene
+// that motivated stage 21 (Itaquara, 2026-11-08) and judged there by the
+// user: the raw fused product is washed out and pink-lavender shifted, so
+// each channel is stretched between its 2nd and 98th percentile over the
+// canvas — which also absorbs the much darker radiometry of the older
+// scenes — and the saturation is then raised around the luminance. The
+// correction changes color only, never resolution: every pixel of the
+// canvas keeps its place, and black nodata stays black. The iridescent
+// blue and magenta fringes the fusion leaves on dark vegetation stay too;
+// they are in the source, and the README declares them.
+const (
+	cbersStretchLowPercentile  = 2.0
+	cbersStretchHighPercentile = 98.0
+	cbersSaturation            = 1.6
+)
+
+// correctCBERSColor applies the CBERS-4A color correction to the warped
+// canvas, before any feature is drawn over it, so roads, water and labels
+// keep the colors every other base map has.
+func correctCBERSColor(canvas *image.RGBA) {
+	// The exact histogram of each channel, black nodata left out: nodata
+	// is the absence of imagery, and counting it would pull the stretch
+	// toward black wherever a scene edge crosses the canvas.
+	var histograms [3][256]int
+	counted := 0
+	for i := 0; i+3 < len(canvas.Pix); i += 4 {
+		if canvas.Pix[i] == 0 && canvas.Pix[i+1] == 0 && canvas.Pix[i+2] == 0 {
+			continue
+		}
+		histograms[0][canvas.Pix[i]]++
+		histograms[1][canvas.Pix[i+1]]++
+		histograms[2][canvas.Pix[i+2]]++
+		counted++
+	}
+	if counted == 0 {
+		return
+	}
+
+	var low, high [3]float64
+	for channel := range histograms {
+		low[channel] = percentileOf(histograms[channel], counted, cbersStretchLowPercentile)
+		high[channel] = percentileOf(histograms[channel], counted, cbersStretchHighPercentile)
+		if high[channel]-low[channel] < 1 {
+			// A flat channel has nothing to stretch, and stretching the
+			// fraction of a step between its percentiles would only
+			// amplify noise; leave it as it is.
+			low[channel], high[channel] = 0, 255
+		}
+	}
+
+	for i := 0; i+3 < len(canvas.Pix); i += 4 {
+		if canvas.Pix[i] == 0 && canvas.Pix[i+1] == 0 && canvas.Pix[i+2] == 0 {
+			continue
+		}
+		var stretched [3]float64
+		for channel := range stretched {
+			stretched[channel] = (float64(canvas.Pix[i+channel]) - low[channel]) * 255 / (high[channel] - low[channel])
+		}
+		luminance := 0.299*stretched[0] + 0.587*stretched[1] + 0.114*stretched[2]
+		for channel := range stretched {
+			canvas.Pix[i+channel] = clampByte(luminance + cbersSaturation*(stretched[channel]-luminance))
+		}
+		canvas.Pix[i+3] = 255
+	}
+}
+
+// percentileOf is the value of a channel histogram at a percentile of the
+// counted pixels, interpolated inside the bin it falls in, the way the
+// calibrated preview measured it.
+func percentileOf(histogram [256]int, counted int, percentile float64) float64 {
+	target := percentile / 100 * float64(counted-1)
+	seen := 0
+	for value, bin := range histogram {
+		if bin == 0 {
+			continue
+		}
+		if float64(seen+bin) > target {
+			return float64(value) + (target-float64(seen))/float64(bin)
+		}
+		seen += bin
+	}
+	return 255
 }
 
 func clampByte(value float64) uint8 {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/waliqueiroz/sobrevoo/internal/domain"
 )
@@ -104,12 +105,18 @@ type geoDataService struct {
 // into the area it needs. A GeoDataService that never builds can be given
 // the zero value.
 type GeoDataBuildDependencies struct {
-	SceneCatalog    domain.SceneCatalog
-	VectorSource    domain.VectorSource
-	RasterProcessor domain.RasterProcessor
-	BaseMapComposer domain.BaseMapComposer
-	Workspace       domain.Workspace
-	DataDirectory   string
+	SceneCatalog domain.SceneCatalog
+
+	// CbersSceneCatalog finds CBERS-4A scenes for a build that asks for
+	// --imagery cbers. It may be nil — a build that never asks never needs
+	// it — and a build that asks without it falls back to Sentinel-2,
+	// declared, the same way an unreachable catalog does.
+	CbersSceneCatalog domain.SceneCatalog
+	VectorSource      domain.VectorSource
+	RasterProcessor   domain.RasterProcessor
+	BaseMapComposer   domain.BaseMapComposer
+	Workspace         domain.Workspace
+	DataDirectory     string
 
 	// FileRemover deletes the files the build wrote, inside DataDirectory,
 	// when "geodata remove" or "geodata clear" is asked to delete them too.
@@ -361,7 +368,7 @@ const maxBuildTrackBytes = 256 << 20
 
 func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request domain.GeoDataBuildRequest, progress func(domain.GeoDataBuildProgress)) (domain.GeoDataBuildSummary, error) {
 	b := s.build
-	summary := domain.GeoDataBuildSummary{Style: request.Style}
+	summary := domain.GeoDataBuildSummary{Style: request.Style, Imagery: request.Imagery}
 	if progress == nil {
 		progress = func(domain.GeoDataBuildProgress) {}
 	}
@@ -542,6 +549,8 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	// The base map of the detail area, exactly as a build of that area
 	// alone makes it: its own scenes, its own canvas, and the map features.
 	detailMap, err := s.buildBaseMap(ctx, progress, request, baseMapPart{
+		imagery:          request.Imagery,
+		allowFallback:    true,
 		area:             detail,
 		name:             request.BaseMapName(),
 		path:             baseMapPath,
@@ -561,7 +570,7 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 		return fail(err)
 	}
 	summary.BaseMap, summary.HasBaseMap = baseMap, true
-	summary.Warnings = domain.BuildWarnings(request.Style, detailMap.scenes, detailMap.features)
+	summary.Warnings = append(detailMap.warnings, domain.BuildWarnings(request.Style, detailMap.scenes, detailMap.features)...)
 
 	// The surroundings map of the whole area, for what the opening and the
 	// closing frames see beyond the detail area. Only the imagery or the
@@ -569,12 +578,18 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	// map service for every road of so large an area is more than it
 	// answers. Inside the detail area the detail map wins, being smaller.
 	if !surroundings {
+		summary.Warnings = append(summary.Warnings, domain.ImageryWarnings(detailMap.scenes, nil, time.Now())...)
 		return summary, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
 	surroundingsMap, err := s.buildBaseMap(ctx, progress, request, baseMapPart{
+		// The surroundings always use Sentinel-2: its archive covers the
+		// whole area a flight sees, where the sparse CBERS-4A archive
+		// rarely has a scene that wide, and the detail near the track is
+		// where the sharper imagery shows (stage 21).
+		imagery:          domain.ImagerySentinel,
 		area:             area,
 		name:             request.SurroundingsName(),
 		path:             surroundingsPath,
@@ -596,6 +611,8 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 	for _, warning := range domain.SceneWarnings(surroundingsMap.scenes) {
 		summary.Warnings = append(summary.Warnings, "surroundings map: "+warning)
 	}
+	summary.Warnings = append(summary.Warnings,
+		domain.ImageryWarnings(detailMap.scenes, surroundingsMap.scenes, time.Now())...)
 
 	return summary, nil
 }
@@ -603,6 +620,13 @@ func (s *geoDataService) Build(ctx context.Context, reader io.Reader, request do
 // baseMapPart is one of the base maps a build makes: the detail map of the
 // track with its margin, or the surroundings map of the whole area.
 type baseMapPart struct {
+	imagery domain.ImagerySource
+
+	// allowFallback is whether this part may fall back to Sentinel-2,
+	// declared, when the imagery it asked for has no usable scene: the
+	// detail map may, the surroundings map never asks for anything else.
+	allowFallback bool
+
 	area         domain.BoundingBox
 	name, path   string
 	labels       domain.LabelMode
@@ -619,6 +643,10 @@ type baseMapPart struct {
 type builtBaseMap struct {
 	scenes   []domain.SatelliteScene
 	features []domain.VectorFeature
+
+	// warnings is what choosing the scenes already had to declare, such
+	// as a fallback to Sentinel-2.
+	warnings []string
 }
 
 // buildBaseMap makes the base image of part — satellite imagery of the
@@ -634,13 +662,10 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.
 
 	if request.Style != domain.BuildStyleMap {
 		report(domain.BuildStageSearchingForScene, part.name)
-		found, err := b.SceneCatalog.FindScenes(ctx, part.area, request.MaxCloudPercent)
+		scenes, warnings, err := s.findScenes(ctx, request, part)
+		built.scenes, built.warnings = scenes, warnings
 		if err != nil {
 			return built, err
-		}
-		built.scenes = domain.SelectScenes(found, part.area)
-		if built.scenes == nil {
-			return built, fmt.Errorf("%w: no scene with at most %g%% cloud cover covers the area of %q; try a larger --max-cloud", domain.ErrNoSceneFound, request.MaxCloudPercent, part.name)
 		}
 	}
 
@@ -670,15 +695,30 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.
 	default:
 		report(domain.BuildStageWarpingSatelliteImagery, domain.SceneListing(built.scenes))
 		if err := b.RasterProcessor.WarpImagery(ctx, built.scenes, part.area, baseImage); err != nil {
+			if part.allowFallback && len(built.scenes) > 0 &&
+				built.scenes[0].Imagery == domain.ImageryCBERS &&
+				!errors.Is(err, domain.ErrGeoDataBuildInterrupted) && ctx.Err() == nil {
+				// The fallback covers the search, not reading the chosen
+				// scene's window from the INPE server (021, review): the
+				// build fails, but it says how the same area is built
+				// from the other source.
+				return built, fmt.Errorf(
+					"%w; reading the CBERS-4A scene failed, and --imagery sentinel builds the same detail area from Sentinel-2", err)
+			}
 			return built, err
 		}
 		report(domain.BuildStageComposingBaseMap, part.name)
 	}
 
+	imagery := domain.ImagerySentinel
+	if len(built.scenes) > 0 && built.scenes[0].Imagery != "" {
+		imagery = built.scenes[0].Imagery
+	}
 	err = b.BaseMapComposer.Compose(ctx, domain.ComposeRequest{
 		BaseImagePath: baseImage,
 		Area:          part.area,
 		Style:         request.Style,
+		Imagery:       imagery,
 		Labels:        part.labels,
 		Features:      built.features,
 		Destination:   part.path,
@@ -690,6 +730,67 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.
 	}
 	report(domain.BuildStageRegistering, part.name)
 	return built, nil
+}
+
+// findScenes is the scenes part is built from: the ones of the imagery it
+// asked for, chosen by domain.SelectScenes. When the detail map asked for
+// CBERS-4A and no usable scene covers it — the sparse archive has no
+// scene within the cloud limit (which is also what an area outside the
+// extent the archive declares gets: the catalog itself answers with no
+// scene; no region box is embedded here), or the INPE catalog cannot be
+// reached or read — the
+// scenes are Sentinel-2 instead and the warning declares it, with the
+// reason: the user asked for sharpness, and a finished build that says
+// what it used is worth more than a failed one, as long as nothing is
+// silent. An interruption never falls back, and neither does a Sentinel-2
+// search that fails or finds nothing: that stays the error it is today.
+func (s *geoDataService) findScenes(ctx context.Context, request domain.GeoDataBuildRequest, part baseMapPart) ([]domain.SatelliteScene, []string, error) {
+	b := s.build
+
+	if part.imagery == domain.ImageryCBERS && part.allowFallback {
+		var reason domain.ImageryFallbackReason
+		switch {
+		case b.CbersSceneCatalog == nil:
+			reason = domain.ImageryFallbackCatalogUnavailable
+		default:
+			found, err := b.CbersSceneCatalog.FindScenes(ctx, part.area, request.MaxCloudPercent)
+			switch {
+			case err == nil:
+				if scenes := domain.SelectScenes(found, part.area); scenes != nil {
+					return scenes, nil, nil
+				}
+				reason = domain.ImageryFallbackNoScene
+			case errors.Is(err, domain.ErrGeoDataBuildInterrupted) || ctx.Err() != nil:
+				return nil, nil, err
+			case errors.Is(err, domain.ErrGeoDataDownloadFailed):
+				reason = domain.ImageryFallbackCatalogUnavailable
+			default:
+				return nil, nil, err
+			}
+		}
+		scenes, err := s.sentinelScenes(ctx, request, part)
+		if err != nil {
+			return nil, nil, err
+		}
+		return scenes, []string{domain.ImageryFallbackWarning(reason)}, nil
+	}
+
+	scenes, err := s.sentinelScenes(ctx, request, part)
+	return scenes, nil, err
+}
+
+// sentinelScenes is the Sentinel-2 scenes covering part, or the error the
+// search or the selection gives.
+func (s *geoDataService) sentinelScenes(ctx context.Context, request domain.GeoDataBuildRequest, part baseMapPart) ([]domain.SatelliteScene, error) {
+	found, err := s.build.SceneCatalog.FindScenes(ctx, part.area, request.MaxCloudPercent)
+	if err != nil {
+		return nil, err
+	}
+	scenes := domain.SelectScenes(found, part.area)
+	if scenes == nil {
+		return nil, fmt.Errorf("%w: no scene with at most %g%% cloud cover covers the area of %q; try a larger --max-cloud", domain.ErrNoSceneFound, request.MaxCloudPercent, part.name)
+	}
+	return scenes, nil
 }
 
 // buildInterruption names an error the context caused — or one an adapter

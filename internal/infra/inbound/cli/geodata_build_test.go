@@ -31,7 +31,7 @@ func executeGeoDataBuildCommand(t *testing.T, geoDataService application.GeoData
 	path := filepath.Join(t.TempDir(), "track.gpx")
 	require.NoError(t, os.WriteFile(path, []byte("irrelevant, the service is mocked"), 0o600))
 
-	cmd := cli.NewGeoDataBuildCommand(geoDataService, domain.BuildStyleHybrid, domain.LabelModePlaces, 6, 20)
+	cmd := cli.NewGeoDataBuildCommand(geoDataService, domain.BuildStyleHybrid, domain.LabelModePlaces, domain.ImagerySentinel, 6, 20)
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
@@ -45,7 +45,7 @@ func executeGeoDataBuildCommand(t *testing.T, geoDataService application.GeoData
 func Test_GeoDataBuildCommand_Args(t *testing.T) {
 	t.Run("should return a usage error when no track file argument is given", func(t *testing.T) {
 		// given
-		cmd := cli.NewGeoDataBuildCommand(nil, domain.BuildStyleHybrid, domain.LabelModePlaces, 6, 20)
+		cmd := cli.NewGeoDataBuildCommand(nil, domain.BuildStyleHybrid, domain.LabelModePlaces, domain.ImagerySentinel, 6, 20)
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetArgs([]string{"--name", "itaquara"})
 
@@ -107,8 +107,9 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		// given
 		area := domain.BoundingBox{MinLatitude: -13.2, MaxLatitude: -13.0, MinLongitude: -39.7, MaxLongitude: -39.5}
 		summary := domain.GeoDataBuildSummary{
-			Area:  area,
-			Style: domain.BuildStyleHybrid,
+			Area:    area,
+			Style:   domain.BuildStyleHybrid,
+			Imagery: domain.ImagerySentinel,
 			Scenes: []domain.SatelliteScene{
 				{ID: "S2A_MSIL2A_20261130", Date: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), CloudCoverPercent: 3.2},
 			},
@@ -127,6 +128,7 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 				Style:           domain.BuildStyleHybrid,
 				Target:          domain.BuildTargetBoth,
 				Labels:          domain.LabelModePlaces,
+				Imagery:         domain.ImagerySentinel,
 				MarginMeters:    6000,
 				MaxCloudPercent: 20,
 				Force:           false,
@@ -152,6 +154,7 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		assert.NotContains(t, stdout, "Checking")
 		assert.Contains(t, stdout, "Area: lat [-13.200000, -13.000000], lon [-39.700000, -39.500000]")
 		assert.Contains(t, stdout, "Style: hybrid")
+		assert.Contains(t, stdout, "Imagery: sentinel")
 		assert.Contains(t, stdout, "Scene: S2A_MSIL2A_20261130 (2026-11-30, 3.2% cloud)")
 		assert.Contains(t, stdout, `Base map registered as "itaquara" (/home/user/.sobrevoo/data/itaquara.mbtiles)`)
 		assert.Contains(t, stdout, `Elevation registered as "itaquara-elevation" (/home/user/.sobrevoo/data/itaquara-elevation.tif)`)
@@ -197,6 +200,7 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 				Style:           domain.BuildStyleMap,
 				Target:          domain.BuildTargetElevation,
 				Labels:          domain.LabelModeNone,
+				Imagery:         domain.ImagerySentinel,
 				MarginMeters:    2500,
 				MaxCloudPercent: 10,
 				Force:           true,
@@ -225,7 +229,7 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
 
-		cmd := cli.NewGeoDataBuildCommand(mockedService, domain.BuildStyleHybrid, domain.LabelModePlaces, 6, 20)
+		cmd := cli.NewGeoDataBuildCommand(mockedService, domain.BuildStyleHybrid, domain.LabelModePlaces, domain.ImagerySentinel, 6, 20)
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetArgs([]string{filepath.Join(t.TempDir(), "missing.gpx"), "--name", "itaquara"})
 
@@ -340,5 +344,72 @@ func Test_GeoDataBuildCommand_Execute(t *testing.T) {
 		// then
 		require.Error(t, err)
 		assert.Equal(t, 65, cli.ExitCode(err))
+	})
+}
+
+func Test_GeoDataBuildCommand_Imagery(t *testing.T) {
+	t.Run("should pass --imagery cbers through and mark the estimated cloud in the summary", func(t *testing.T) {
+		// given
+		area := domain.BoundingBox{MinLatitude: -13.54, MaxLatitude: -13.39, MinLongitude: -40.0, MaxLongitude: -39.85}
+		summary := domain.GeoDataBuildSummary{
+			Area:    area,
+			Style:   domain.BuildStyleHybrid,
+			Imagery: domain.ImageryCBERS,
+			Scenes: []domain.SatelliteScene{
+				{ID: "CBERS4A_WPM_PCA_RGB321_20261108_197_130", Date: time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC),
+					Imagery: domain.ImageryCBERS, CloudCoverPercent: 0, CloudCoverEstimated: true},
+			},
+			BaseMap:    domain.GeoDataSource{Name: "itaquara", Path: "/data/itaquara.mbtiles", BoundingBox: area},
+			HasBaseMap: true,
+		}
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+		mockedService.EXPECT().
+			Build(gomock.Any(), gomock.Any(), domain.GeoDataBuildRequest{
+				Name:            "itaquara",
+				Style:           domain.BuildStyleHybrid,
+				Target:          domain.BuildTargetBoth,
+				Labels:          domain.LabelModePlaces,
+				Imagery:         domain.ImageryCBERS,
+				MarginMeters:    6000,
+				MaxCloudPercent: 20,
+				Force:           false,
+			}, gomock.Any()).
+			Return(summary, nil)
+
+		// when
+		stdout, _, err := executeGeoDataBuildCommand(t, mockedService, "--name", "itaquara", "--imagery", "cbers")
+
+		// then
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "Imagery: cbers")
+		assert.Contains(t, stdout, "Scene: CBERS4A_WPM_PCA_RGB321_20261108_197_130 (2026-11-08, about 0.0% cloud, estimated)")
+	})
+
+	t.Run("should refuse --style map with --imagery cbers as an invalid build request, without calling the service", func(t *testing.T) {
+		// given/when
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+
+		_, _, err := executeGeoDataBuildCommand(t, mockedService,
+			"--name", "itaquara", "--style", "map", "--imagery", "cbers")
+
+		// then
+		require.Error(t, err)
+		assert.Equal(t, 59, cli.ExitCode(err))
+		assert.Contains(t, err.Error(), "map style")
+	})
+
+	t.Run("should refuse an unknown imagery as an invalid build request, without calling the service", func(t *testing.T) {
+		// given/when
+		mockCtrl := gomock.NewController(t)
+		mockedService := mockapplication.NewMockGeoDataService(mockCtrl)
+
+		_, _, err := executeGeoDataBuildCommand(t, mockedService,
+			"--name", "itaquara", "--imagery", "landsat")
+
+		// then
+		require.Error(t, err)
+		assert.Equal(t, 59, cli.ExitCode(err))
 	})
 }

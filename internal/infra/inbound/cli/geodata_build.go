@@ -17,18 +17,19 @@ import (
 // the network, downloading open data for the area around a track and
 // registering the base map and elevation it builds from it. The defaults
 // are what is built when the user chooses nothing: the style, the labels,
-// the margin around the track in kilometers and the most cloud cover a
-// satellite scene may have, in percent.
+// the imagery of the detail map, the margin around the track in kilometers
+// and the most cloud cover a satellite scene may have, in percent.
 func NewGeoDataBuildCommand(
 	geoDataService application.GeoDataService,
 	defaultStyle domain.BuildStyle,
 	defaultLabels domain.LabelMode,
+	defaultImagery domain.ImagerySource,
 	defaultMarginKilometers float64,
 	defaultMaxCloudPercent float64,
 	options ...RenderOption,
 ) *cobra.Command {
 	settings := newRenderSettings(options)
-	var nameFlag, styleFlag, onlyFlag, labelsFlag string
+	var nameFlag, styleFlag, onlyFlag, labelsFlag, imageryFlag string
 	var marginFlag, maxCloudFlag float64
 	var forceFlag bool
 
@@ -59,6 +60,7 @@ func NewGeoDataBuildCommand(
 				domain.BuildStyle(styleFlag),
 				domain.BuildTarget(onlyFlag),
 				domain.LabelMode(labelsFlag),
+				domain.ImagerySource(imageryFlag),
 				marginFlag*1000,
 				maxCloudFlag,
 				forceFlag,
@@ -76,6 +78,7 @@ func NewGeoDataBuildCommand(
 	cmd.Flags().StringVar(&styleFlag, "style", string(defaultStyle), "Style of the base map: hybrid (satellite imagery with streets and place names), satellite (imagery alone) or map (streets over a shaded relief)")
 	cmd.Flags().StringVar(&onlyFlag, "only", string(domain.BuildTargetBoth), "What to build: both, base-map or elevation")
 	cmd.Flags().StringVar(&labelsFlag, "labels", string(defaultLabels), "Place names on the base map: places or none")
+	cmd.Flags().StringVar(&imageryFlag, "imagery", string(defaultImagery), "Satellite imagery of the detail map: sentinel (Sentinel-2, 10 m) or cbers (CBERS-4A, 2 m, within the extent the INPE archive declares, sparse archive; falls back to Sentinel-2 with a warning when no usable scene covers the area)")
 	cmd.Flags().Float64Var(&marginFlag, "margin", defaultMarginKilometers, "Margin around the track's area to build for, in kilometers")
 	cmd.Flags().Float64Var(&maxCloudFlag, "max-cloud", defaultMaxCloudPercent, "Most cloud cover a satellite scene may have, in percent")
 	cmd.Flags().BoolVar(&forceFlag, "force", false, "Replace the registered sources and files of the same name, and build even where registered data already covers the area")
@@ -230,9 +233,14 @@ func formatGeoDataBuildSummary(summary domain.GeoDataBuildSummary) string {
 	fmt.Fprintf(&b, "Area: %s\n", formatBoundingBox(summary.Area))
 	if summary.HasBaseMap {
 		fmt.Fprintf(&b, "Style: %s\n", summary.Style)
+		fmt.Fprintf(&b, "Imagery: %s\n", summary.Imagery)
 	}
 	for _, scene := range summary.Scenes {
-		fmt.Fprintf(&b, "Scene: %s (%s, %.1f%% cloud)\n", scene.ID, scene.Date.Format("2006-01-02"), scene.CloudCoverPercent)
+		cloud := fmt.Sprintf("%.1f%% cloud", scene.CloudCoverPercent)
+		if scene.CloudCoverEstimated {
+			cloud = fmt.Sprintf("about %.1f%% cloud, estimated", scene.CloudCoverPercent)
+		}
+		fmt.Fprintf(&b, "Scene: %s (%s, %s)\n", scene.ID, scene.Date.Format("2006-01-02"), cloud)
 	}
 	if summary.HasBaseMap {
 		fmt.Fprintf(&b, "Base map registered as %q (%s), covering %s\n",

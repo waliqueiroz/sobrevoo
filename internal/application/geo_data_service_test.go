@@ -991,17 +991,18 @@ func Test_geoDataService_ElevationAt(t *testing.T) {
 // buildMocks is every port Build touches, with the data directory and the
 // temporary workspace the scenarios share.
 type buildMocks struct {
-	repository  *mockdomain.MockGeoDataRepository
-	inspector   *mockdomain.MockGeoDataInspector
-	fileChecker *mockdomain.MockFileChecker
-	track       *mockapplication.MockTrackService
-	catalog     *mockdomain.MockSceneCatalog
-	vector      *mockdomain.MockVectorSource
-	raster      *mockdomain.MockRasterProcessor
-	composer    *mockdomain.MockBaseMapComposer
-	workspace   *mockdomain.MockWorkspace
-	planner     *mockapplication.MockCameraPlanService
-	service     application.GeoDataService
+	repository   *mockdomain.MockGeoDataRepository
+	inspector    *mockdomain.MockGeoDataInspector
+	fileChecker  *mockdomain.MockFileChecker
+	track        *mockapplication.MockTrackService
+	catalog      *mockdomain.MockSceneCatalog
+	cbersCatalog *mockdomain.MockSceneCatalog
+	vector       *mockdomain.MockVectorSource
+	raster       *mockdomain.MockRasterProcessor
+	composer     *mockdomain.MockBaseMapComposer
+	workspace    *mockdomain.MockWorkspace
+	planner      *mockapplication.MockCameraPlanService
+	service      application.GeoDataService
 
 	// plan and planErr are what the default flight plan of the track is
 	plan    domain.CameraPlan
@@ -1023,16 +1024,17 @@ const (
 func newBuildMocks(t *testing.T) *buildMocks {
 	mockCtrl := gomock.NewController(t)
 	m := &buildMocks{
-		repository:  mockdomain.NewMockGeoDataRepository(mockCtrl),
-		inspector:   mockdomain.NewMockGeoDataInspector(mockCtrl),
-		fileChecker: mockdomain.NewMockFileChecker(mockCtrl),
-		track:       mockapplication.NewMockTrackService(mockCtrl),
-		catalog:     mockdomain.NewMockSceneCatalog(mockCtrl),
-		vector:      mockdomain.NewMockVectorSource(mockCtrl),
-		raster:      mockdomain.NewMockRasterProcessor(mockCtrl),
-		composer:    mockdomain.NewMockBaseMapComposer(mockCtrl),
-		workspace:   mockdomain.NewMockWorkspace(mockCtrl),
-		planner:     mockapplication.NewMockCameraPlanService(mockCtrl),
+		repository:   mockdomain.NewMockGeoDataRepository(mockCtrl),
+		inspector:    mockdomain.NewMockGeoDataInspector(mockCtrl),
+		fileChecker:  mockdomain.NewMockFileChecker(mockCtrl),
+		track:        mockapplication.NewMockTrackService(mockCtrl),
+		catalog:      mockdomain.NewMockSceneCatalog(mockCtrl),
+		cbersCatalog: mockdomain.NewMockSceneCatalog(mockCtrl),
+		vector:       mockdomain.NewMockVectorSource(mockCtrl),
+		raster:       mockdomain.NewMockRasterProcessor(mockCtrl),
+		composer:     mockdomain.NewMockBaseMapComposer(mockCtrl),
+		workspace:    mockdomain.NewMockWorkspace(mockCtrl),
+		planner:      mockapplication.NewMockCameraPlanService(mockCtrl),
 	}
 	m.service = application.NewGeoDataService(m.repository, m.inspector, m.fileChecker, m.track, nil, m.dependencies(m.planner))
 	// Unless a scenario sets plan or planErr, the flight with the default
@@ -1056,6 +1058,7 @@ func newBuildMocks(t *testing.T) *buildMocks {
 func (m *buildMocks) dependencies(planner application.CameraPlanService) application.GeoDataBuildDependencies {
 	return application.GeoDataBuildDependencies{
 		SceneCatalog:      m.catalog,
+		CbersSceneCatalog: m.cbersCatalog,
 		VectorSource:      m.vector,
 		RasterProcessor:   m.raster,
 		BaseMapComposer:   m.composer,
@@ -1158,7 +1161,7 @@ func (m *buildMocks) expectSaves(count int) {
 
 func buildRequest(t *testing.T, style domain.BuildStyle, target domain.BuildTarget, force bool) domain.GeoDataBuildRequest {
 	t.Helper()
-	request, err := domain.NewGeoDataBuildRequest("itaquara", style, target, domain.LabelModePlaces, 6000, 20, force)
+	request, err := domain.NewGeoDataBuildRequest("itaquara", style, target, domain.LabelModePlaces, domain.ImagerySentinel, 6000, 20, force)
 	require.NoError(t, err)
 	return request
 }
@@ -1261,6 +1264,7 @@ func Test_geoDataService_Build(t *testing.T) {
 			BaseImagePath: buildBaseImagePath,
 			Area:          area,
 			Style:         domain.BuildStyleHybrid,
+			Imagery:       domain.ImagerySentinel,
 			Labels:        domain.LabelModePlaces,
 			Features:      features,
 			Destination:   buildBaseMapPath,
@@ -1644,7 +1648,7 @@ func Test_geoDataService_Build(t *testing.T) {
 		m.catalog.EXPECT().FindScenes(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 		m.vector.EXPECT().Features(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 		request, err := domain.NewGeoDataBuildRequest("pedalada", domain.BuildStyleHybrid,
-			domain.BuildTargetBoth, domain.LabelModePlaces, 6000, 20, false)
+			domain.BuildTargetBoth, domain.LabelModePlaces, domain.ImagerySentinel, 6000, 20, false)
 		require.NoError(t, err)
 
 		// when

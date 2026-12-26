@@ -118,6 +118,7 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		assert.Equal(t, domain.SatelliteScene{
 			ID:                "S2A_24LUL_20261130_0_L2A",
 			Date:              time.Date(2026, 11, 30, 13, 12, 41, 0, time.UTC),
+			Imagery:           domain.ImagerySentinel,
 			CloudCoverPercent: 4.5,
 			ImageURL:          "https://example.test/TCI.tif",
 			Footprint: domain.BoundingBox{

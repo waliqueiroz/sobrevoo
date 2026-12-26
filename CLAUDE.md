@@ -208,7 +208,13 @@ guardar o instante absoluto de início da atividade (`ActivityStart`;
 regenerar, como na etapa 14); sem `--photos`, os quadros são exatamente
 os de antes e a identidade do conjunto não muda. EXIF é parseado à mão e
 JPEG/PNG decodificados pela stdlib — nenhuma dependência nova; HEIC fica
-fora. Ainda não há áudio.
+fora. Ainda não há áudio. E `specs/021-cbers-imagery/` acrescenta a segunda
+fonte de imagem do `geodata build`: `--imagery cbers` constrói o mapa de
+detalhe com a imagem CBERS-4A/WPM de 2 m do INPE (catálogo STAC público,
+CC BY 4.0, só dentro da extensão que o arquivo declara, arquivo esparso desde 2023), com a correção
+de cor calibrada embutida; o Sentinel-2 segue o padrão, o entorno segue
+Sentinel-2, e sem cena CBERS utilizável o build cai para Sentinel-2 com
+aviso e proveniência verdadeiros — nunca em silêncio.
 
 **A constituição do projeto (`.specify/memory/constitution.md`) é
 vinculante.** Ela é curta — leia antes de fazer mudanças estruturais. As
@@ -1108,6 +1114,51 @@ regra de quais arquivos podem ser apagados é
 para o mesmo arquivo), e a porta `FileRemover` faz o apagamento. O
 registro sai primeiro; se o arquivo não puder ser apagado, o erro diz que
 o registro já saiu. Sem a flag, `remove` e `clear` seguem como antes.
+
+### A imagem CBERS-4A do INPE (etapa 21)
+
+`specs/021-cbers-imagery/`. `--imagery sentinel|cbers` no `geodata build`
+(padrão `sentinel`, de `config.BuildDefaults.Imagery`): sem a opção, nada
+muda. Com `cbers`, o **mapa de detalhe** usa as cenas fundidas
+CBERS-4A/WPM (2 m, RGB 8 bits) do catálogo STAC do INPE
+(`data.inpe.br/bdc/stac/v1`, coleção `CB4A-WPM-PCA-FUSED-1`, asset `tci`,
+CC BY 4.0 com atribuição gravada); o **entorno continua Sentinel-2** — o
+arquivo do INPE é esparso (cinco cenas desde 2023 sobre o trajeto real que
+motivou a etapa) e raramente cobre a área inteira que a câmera vê — e o
+resumo avisa que as cores podem mudar onde detalhe e entorno se encontram
+(`domain.ImageryWarnings`, que também avisa cena CBERS com mais de um ano).
+`--imagery cbers` com `--style map` ou `--only elevation` é recusado no
+construtor do pedido (`ErrInvalidBuildRequest`, 59), antes de baixar. Sem
+cena utilizável — nenhuma cena cobrindo dentro do `--max-cloud` (é o que
+uma área fora da extensão que o arquivo declara recebe: o catálogo é
+perguntado e responde sem cenas; nenhuma caixa de região é embutida), ou
+catálogo inacessível/ilegível — o
+build **cai para Sentinel-2 declarado**: aviso com o motivo no resumo
+(`domain.ImageryFallbackWarning`), proveniência e atribuição das cenas
+realmente usadas (`SatelliteScene.Imagery` manda, não o pedido), código de
+saída 0; interrupção nunca vira fallback. O catálogo do INPE não publica
+nuvem (`eo:cloud_cover` null), então o adapter `inpe` — segundo adapter da
+porta `SceneCatalog`, ao lado do `earthsearch`, com a leitura STAC comum no
+pacote `stac` — busca o arquivo inteiro (sem janela de 12 meses, mais
+recentes primeiro, teto de candidatas) e **estima a nuvem pela miniatura**
+de cada candidata, na janela da área de detalhe (pixel claro e pouco
+saturado; nodata preto fora da conta); o `--max-cloud` vale para a
+estimativa, marcada como estimada no resumo
+(`SatelliteScene.CloudCoverEstimated`), e empate de nuvem prefere a cena
+mais recente (`SelectScenes`). A cor crua é lavada/arroxeada: o
+`basemapcomposer` corrige só o canvas CBERS, antes de desenhar as feições
+(`ComposeRequest.Imagery`, das cenas usadas) — stretch de percentis 2–98%
+por canal (histograma exato, nodata fora) e saturação 1,6× em volta da
+luminância, constantes nomeadas calibradas na prévia aprovada; franjas
+azul/magenta da fusão permanecem, declaradas no README. Canvas, tiles PNG
+z11–17 e códigos de saída são os de sempre (nenhum código novo): o mapa
+CBERS fica mais pesado, e isso é aceito e documentado — nada de JPEG para
+economizar tamanho. O servidor do INPE é lento em range requests: o warp
+de cenas CBERS espera mais (timeout/retry do GDAL maiores só para elas).
+Nenhuma emenda à constituição: a rede continua só no comando de preparação
+explicitamente invocado, com um host novo declarado. `RenderVersion` não
+muda: sem `--imagery cbers` os pixels são os de antes, e mapa base é dado,
+não identidade do quadro.
 
 ### Portas, service layer e regra de negócio (Princípios I, II e IX da constituição)
 

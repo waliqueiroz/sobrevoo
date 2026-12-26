@@ -159,13 +159,13 @@ func Test_Load_GeoDataBuild(t *testing.T) {
 		assert.Equal(t, filepath.Join(home, ".sobrevoo", "cache"), cfg.CacheDirectory)
 	})
 
-	t.Run("should default the build to a hybrid base map with place names, a 6 km margin and at most 20% cloud", func(t *testing.T) {
+	t.Run("should default the build to a hybrid base map with place names, Sentinel-2 imagery, a 6 km margin and at most 20% cloud", func(t *testing.T) {
 		// given / when
 		cfg, err := config.Load()
 
 		// then
 		require.NoError(t, err)
-		assert.Equal(t, config.BuildDefaults{Style: config.BuildStyleHybrid, Labels: config.LabelModePlaces, MarginKilometers: 6, MaxCloudPercent: 20}, cfg.BuildDefaults)
+		assert.Equal(t, config.BuildDefaults{Style: config.BuildStyleHybrid, Labels: config.LabelModePlaces, Imagery: config.ImagerySentinel, MarginKilometers: 6, MaxCloudPercent: 20}, cfg.BuildDefaults)
 	})
 }
 

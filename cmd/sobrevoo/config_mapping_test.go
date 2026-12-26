@@ -292,3 +292,25 @@ func Test_domainLabelMode(t *testing.T) {
 		assert.Equal(t, domain.LabelModePlaces, domainLabelMode(cfg.BuildDefaults.Labels))
 	})
 }
+
+func Test_domainImagerySource(t *testing.T) {
+	t.Run("should map each configuration imagery source to the domain source", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.ImagerySentinel, domainImagerySource(config.ImagerySentinel))
+		assert.Equal(t, domain.ImageryCBERS, domainImagerySource(config.ImageryCBERS))
+	})
+
+	t.Run("should fall back to Sentinel-2 for an unknown imagery source", func(t *testing.T) {
+		// when / then
+		assert.Equal(t, domain.ImagerySentinel, domainImagerySource(config.ImagerySource("nonsense")))
+	})
+
+	t.Run("should map the default of the configuration to Sentinel-2", func(t *testing.T) {
+		// given
+		cfg, err := config.Load()
+		require.NoError(t, err)
+
+		// when / then
+		assert.Equal(t, domain.ImagerySentinel, domainImagerySource(cfg.BuildDefaults.Imagery))
+	})
+}

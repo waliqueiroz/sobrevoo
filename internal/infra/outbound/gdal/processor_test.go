@@ -46,8 +46,8 @@ if [ -n "$FAKE_GDAL_LOG" ]; then
   printf '%s' "$program" >> "$FAKE_GDAL_LOG"
   for a in "$@"; do printf ' %s' "$a" >> "$FAKE_GDAL_LOG"; done
   printf '\n' >> "$FAKE_GDAL_LOG"
-  printf 'env GDAL_DISABLE_READDIR_ON_OPEN=%s CPL_VSIL_CURL_ALLOWED_EXTENSIONS=%s CPL_TMPDIR=%s\n' \
-    "$GDAL_DISABLE_READDIR_ON_OPEN" "$CPL_VSIL_CURL_ALLOWED_EXTENSIONS" "$CPL_TMPDIR" >> "$FAKE_GDAL_LOG"
+  printf 'env GDAL_DISABLE_READDIR_ON_OPEN=%s CPL_VSIL_CURL_ALLOWED_EXTENSIONS=%s CPL_TMPDIR=%s GDAL_HTTP_TIMEOUT=%s GDAL_HTTP_MAX_RETRY=%s\n' \
+    "$GDAL_DISABLE_READDIR_ON_OPEN" "$CPL_VSIL_CURL_ALLOWED_EXTENSIONS" "$CPL_TMPDIR" "$GDAL_HTTP_TIMEOUT" "$GDAL_HTTP_MAX_RETRY" >> "$FAKE_GDAL_LOG"
 fi
 if [ "$program" = "gdaldem" ]; then
   out="$3"
@@ -274,10 +274,31 @@ func Test_Processor_WarpImagery(t *testing.T) {
 		assert.Contains(t, string(environment), "GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR")
 		assert.Contains(t, string(environment), "CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif")
 		assert.Contains(t, string(environment), "CPL_TMPDIR="+processor.cacheDirectory)
+		assert.Contains(t, string(environment), "GDAL_HTTP_TIMEOUT=60")
 
 		leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(destination), "*"))
 		require.NoError(t, err)
 		assert.Equal(t, []string{destination}, leftovers, "no temporary or sidecar file is left behind")
+	})
+
+	t.Run("should wait longer for the slow INPE server when warping CBERS scenes", func(t *testing.T) {
+		// given
+		processor, log := fakeGDAL(t)
+		destination := filepath.Join(t.TempDir(), "canvas.png")
+		cbers := domain.SatelliteScene{
+			ID: "CBERS4A_WPM_PCA_RGB321_20261108_197_130", Imagery: domain.ImageryCBERS,
+			ImageURL: "https://example.test/cbers.tif",
+		}
+
+		// when
+		err := processor.WarpImagery(context.Background(), []domain.SatelliteScene{cbers}, testArea, destination)
+
+		// then
+		require.NoError(t, err)
+		environment, err := os.ReadFile(log)
+		require.NoError(t, err)
+		assert.Contains(t, string(environment), "GDAL_HTTP_TIMEOUT=300")
+		assert.Contains(t, string(environment), "GDAL_HTTP_MAX_RETRY=5")
 	})
 
 	t.Run("should hand the scenes to gdalwarp cloudiest first, so the least cloudy paints on top", func(t *testing.T) {
