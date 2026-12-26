@@ -127,6 +127,7 @@ Composing the base map: sp-surroundings
 Registering: sp-surroundings
 Area: lat [-23.950000, -23.170000], lon [-47.080000, -46.235000]
 Style: hybrid
+Imagery: sentinel
 Scene: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341 (2026-11-30, 3.2% cloud)
 Base map registered as "sp" (/home/voce/.sobrevoo/data/sp.mbtiles), covering lat [-23.625000, -23.495000], lon [-46.730000, -46.585000]
 Surroundings imagery: S2A_MSIL2A_20261130T131211_R138_T23KLP_20261130T172341
@@ -172,8 +173,13 @@ trajeto com a margem, com a mesma resolução de antes e as ruas e nomes, e
 `sp-surroundings`, o entorno mais grosso, só com a imagem ou o relevo, para
 a abertura e o fechamento. O `fly` usa o de detalhe onde ele cobre (perto
 do trajeto) e o entorno no resto; com `--base-map sp` ele usa só o de
-detalhe e não cobre a abertura. As opções de estilo e as demais flags estão na
-[referência do `geodata`](#geodata).
+detalhe e não cobre a abertura. Para um mapa de detalhe mais nítido na
+América do Sul, `--imagery cbers` usa a imagem de 2 m do satélite brasileiro
+CBERS-4A (INPE) no lugar da Sentinel-2 de 10 m, com a correção de cor que o
+produto cru pede; o arquivo publicado é esparso, então quando nenhuma cena
+utilizável cobre a área o build usa Sentinel-2 mesmo assim e avisa no resumo
+e na proveniência — nunca em silêncio. As opções de estilo e as demais flags
+estão na [referência do `geodata`](#geodata).
 
 Se preferir trazer os arquivos prontos — um mapa que você já tem, outra
 imagem, outro relevo —, os formatos aceitos são estes:
@@ -642,7 +648,8 @@ sobrevoo geodata slice <plano.json> [--export <recorte.zip>] [--overwrite] [--ba
 sobrevoo geodata elevation --lat <graus> --lon <graus>
 sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map]
               [--only both|base-map|elevation] [--labels places|none]
-              [--margin <km>] [--max-cloud <porcentagem>] [--force]
+              [--imagery sentinel|cbers] [--margin <km>]
+              [--max-cloud <porcentagem>] [--force]
 ```
 
 - **`register`** registra um mapa base (MBTiles) ou um relevo (GeoTIFF) sob
@@ -694,7 +701,29 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   da área da margem, com a resolução de sempre, e o de entorno
   (`<nome>-surroundings`), do resto, mais grosso. As ruas e os nomes são
   desenhados só no de detalhe: na abertura, vista de longe, eles aparecem
-  só num retângulo em volta do trajeto. `--max-cloud` é a
+  só num retângulo em volta do trajeto. `--imagery` escolhe a imagem de
+  satélite do mapa de detalhe: `sentinel` (o padrão; Sentinel-2, 10 m por
+  pixel, o mundo todo) ou `cbers` (CBERS-4A/WPM do INPE, 2 m por pixel,
+  só América do Sul). A imagem crua do CBERS-4A é lavada e arroxeada, então
+  o build aplica a correção de cor calibrada (esticamento de percentis por
+  canal e saturação) só nela; franjas azul/magenta da fusão em vegetação
+  escura continuam visíveis, porque estão na fonte. O arquivo publicado é
+  esparso — sobre um trajeto real havia cinco cenas desde 2023 — e o
+  catálogo do INPE não informa a nuvem das cenas: o build estima a nuvem de
+  cada candidata pela miniatura que o catálogo publica, sobre a área de
+  detalhe, e o `--max-cloud` vale para essa estimativa, marcada como
+  estimada no resumo; uma cena com mais de um ano gera aviso de idade. O
+  mapa de entorno continua Sentinel-2, e o resumo avisa que as cores podem
+  mudar onde os dois se encontram. Se nenhuma cena CBERS-4A utilizável cobre
+  a área de detalhe — fora da América do Sul, arquivo sem cena limpa o
+  bastante, ou catálogo do INPE fora do ar — o build não falha: constrói o
+  detalhe com Sentinel-2, avisa o motivo no resumo e grava a verdade na
+  proveniência e na atribuição. `--imagery cbers` com `--style map` ou
+  `--only elevation` é recusado antes de baixar qualquer coisa, porque não
+  há imagem para a opção valer. O servidor do INPE é lento: a janela de uma
+  cena leva minutos para baixar, e o mapa de detalhe CBERS-4A fica bem mais
+  pesado que o Sentinel-2, porque as peças em PNG guardam a textura de 2 m.
+  `--max-cloud` é a
   maior cobertura de nuvem que a cena de satélite pode ter, em porcentagem
   (20 por padrão); a cena escolhida é sempre a de menor nuvem que cobre a
   área — se nenhuma cobre sozinha, duas complementares são combinadas, e
@@ -957,7 +986,7 @@ interrupção, que no `fly` tem código próprio (`51`).
 | `56` | nome registrado como o outro tipo (um relevo pedido como mapa base, ou o contrário) | `--base-map`/`--elevation` |
 | `57` | `geodata clear` sem `--confirm` | `geodata clear` |
 | `58` | recorte guardado feito de outras fontes que as pedidas agora (uso interno do reaproveitamento) | `fly --keep` |
-| `59` | pedido de construção inválido (estilo, `--only` ou `--labels` desconhecido, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 100.000 km²) | `geodata build` |
+| `59` | pedido de construção inválido (estilo, `--only`, `--labels` ou `--imagery` desconhecido, `--imagery cbers` com `--style map` ou `--only elevation`, margem ou nuvem fora do intervalo, nome inutilizável, trajeto cruzando o meridiano de 180°, área acima de 100.000 km²) | `geodata build` |
 | `60` | GDAL indisponível ou antigo demais | `geodata build` |
 | `61` | falha ao baixar os dados abertos | `geodata build` |
 | `62` | nenhuma cena de satélite cobre a área dentro da nuvem máxima | `geodata build` |
