@@ -68,8 +68,9 @@ nova é a melhor aposta; para o Sentinel-2 o efeito é só desempatar melhor.
 ## Avisos (domínio)
 
 - **Fallback**: pedido `cbers`, detalhe construído com Sentinel — aviso
-  nomeando o motivo (fora da cobertura do arquivo / nenhuma cena cobre /
-  nuvem estimada acima do limite / catálogo inacessível) e dizendo que o
+  nomeando o motivo (nenhuma cena cobre dentro do limite de nuvem —
+  inclusive fora da extensão que o arquivo declara, onde o catálogo
+  responde sem cenas — / catálogo inacessível) e dizendo que o
   detalhe usa Sentinel-2.
 - **Costura**: detalhe e entorno de fontes distintas — aviso de que a cor
   pode mudar na borda do detalhe, nomeando as duas fontes e datas.

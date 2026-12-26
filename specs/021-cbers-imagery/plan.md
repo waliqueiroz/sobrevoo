@@ -54,11 +54,14 @@ não é problema.
   necessária — a porta já diz "cenas que podem cobrir uma área". ✅
 - **III. Entrypoints Descartáveis**: a flag é da CLI; a regra (combinações
   inválidas, fallback, avisos) é do domínio/aplicação. ✅
-- **IV. Neutralidade Geográfica**: nenhum dado de região embutido; a caixa
-  da América do Sul no domínio é a extensão declarada do arquivo do INPE,
-  usada só para não consultar o catálogo onde ele não cobre — o
-  comportamento é o mesmo para qualquer trajeto, com fallback declarado
-  onde não há cena. A imagem é construída localmente do dado bruto aberto,
+- **IV. Neutralidade Geográfica**: nenhum dado de região embutido e
+  nenhuma caixa de coordenadas fixa: quem decide se há cena para uma área
+  é o catálogo do INPE, consultado para qualquer trajeto — fora da
+  extensão que o arquivo declara, ele responde sem cenas e vale o mesmo
+  fallback declarado de arquivo esparso. (A primeira versão embutia a
+  extensão declarada como caixa no domínio só para economizar uma
+  consulta; o review do PR apontou o Princípio IV e a caixa saiu.) A
+  imagem é construída localmente do dado bruto aberto,
   sob invocação explícita, como a exceção da emenda 1.4.0 prevê. ✅
 - **V. Funcionamento Offline**: a rede continua só no `geodata build`
   explicitamente invocado, sem chave nem conta, host novo declarado
@@ -135,8 +138,6 @@ catálogos julgarem cobertura do mesmo jeito, sem duplicar o parser.
 
 ## Complexity Tracking
 
-Nenhum desvio da constituição. A única decisão que poderia parecer desvio —
-a caixa da América do Sul como constante do domínio — está justificada no
-Constitution Check (Princípio IV) e no research.md item 8: é a extensão
-declarada do arquivo consultado, não dado de região embutido nem privilégio
-de comportamento.
+Nenhum desvio da constituição. A caixa de extensão que a primeira versão
+embutia no domínio saiu no review do PR (Princípio IV): o catálogo decide,
+sem coordenada de região no código.

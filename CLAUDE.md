@@ -211,7 +211,7 @@ JPEG/PNG decodificados pela stdlib — nenhuma dependência nova; HEIC fica
 fora. Ainda não há áudio. E `specs/021-cbers-imagery/` acrescenta a segunda
 fonte de imagem do `geodata build`: `--imagery cbers` constrói o mapa de
 detalhe com a imagem CBERS-4A/WPM de 2 m do INPE (catálogo STAC público,
-CC BY 4.0, só América do Sul, arquivo esparso desde 2023), com a correção
+CC BY 4.0, só dentro da extensão que o arquivo declara, arquivo esparso desde 2023), com a correção
 de cor calibrada embutida; o Sentinel-2 segue o padrão, o entorno segue
 Sentinel-2, e sem cena CBERS utilizável o build cai para Sentinel-2 com
 aviso e proveniência verdadeiros — nunca em silêncio.
@@ -1129,9 +1129,10 @@ resumo avisa que as cores podem mudar onde detalhe e entorno se encontram
 (`domain.ImageryWarnings`, que também avisa cena CBERS com mais de um ano).
 `--imagery cbers` com `--style map` ou `--only elevation` é recusado no
 construtor do pedido (`ErrInvalidBuildRequest`, 59), antes de baixar. Sem
-cena utilizável — área fora da cobertura declarada da América do Sul
-(`domain.CBERSArchiveCovers`, o catálogo nem é perguntado), nenhuma cena
-cobrindo dentro do `--max-cloud`, ou catálogo inacessível/ilegível — o
+cena utilizável — nenhuma cena cobrindo dentro do `--max-cloud` (é o que
+uma área fora da extensão que o arquivo declara recebe: o catálogo é
+perguntado e responde sem cenas; nenhuma caixa de região é embutida), ou
+catálogo inacessível/ilegível — o
 build **cai para Sentinel-2 declarado**: aviso com o motivo no resumo
 (`domain.ImageryFallbackWarning`), proveniência e atribuição das cenas
 realmente usadas (`SatelliteScene.Imagery` manda, não o pedido), código de

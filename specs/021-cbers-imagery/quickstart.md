@@ -50,7 +50,7 @@ sobrevoo geodata build ~/workspace/user/files/20261225_100033_0_s37t.gpx \
 Esperado: resumo como o de hoje, com `Imagery: sentinel`, cena Sentinel-2
 no detalhe e no entorno, nenhum aviso novo.
 
-## 3. Fallback declarado fora da América do Sul
+## 3. Fallback declarado fora da extensão que o arquivo declara
 
 Com um GPX sintético curto perto de Lisboa (lat ~38,72, lon ~-9,14):
 

@@ -173,8 +173,8 @@ trajeto com a margem, com a mesma resolução de antes e as ruas e nomes, e
 `sp-surroundings`, o entorno mais grosso, só com a imagem ou o relevo, para
 a abertura e o fechamento. O `fly` usa o de detalhe onde ele cobre (perto
 do trajeto) e o entorno no resto; com `--base-map sp` ele usa só o de
-detalhe e não cobre a abertura. Para um mapa de detalhe mais nítido na
-América do Sul, `--imagery cbers` usa a imagem de 2 m do satélite brasileiro
+detalhe e não cobre a abertura. Para um mapa de detalhe mais nítido dentro
+da extensão que o arquivo do INPE declara, `--imagery cbers` usa a imagem de 2 m do satélite brasileiro
 CBERS-4A (INPE) no lugar da Sentinel-2 de 10 m, com a correção de cor que o
 produto cru pede; o arquivo publicado é esparso, então quando nenhuma cena
 utilizável cobre a área o build usa Sentinel-2 mesmo assim e avisa no resumo
@@ -704,7 +704,7 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   só num retângulo em volta do trajeto. `--imagery` escolhe a imagem de
   satélite do mapa de detalhe: `sentinel` (o padrão; Sentinel-2, 10 m por
   pixel, o mundo todo) ou `cbers` (CBERS-4A/WPM do INPE, 2 m por pixel,
-  só América do Sul). A imagem crua do CBERS-4A é lavada e arroxeada, então
+  só dentro da extensão que o arquivo declara). A imagem crua do CBERS-4A é lavada e arroxeada, então
   o build aplica a correção de cor calibrada (esticamento de percentis por
   canal e saturação) só nela; franjas azul/magenta da fusão em vegetação
   escura continuam visíveis, porque estão na fonte. O arquivo publicado é
@@ -715,7 +715,7 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   estimada no resumo; uma cena com mais de um ano gera aviso de idade. O
   mapa de entorno continua Sentinel-2, e o resumo avisa que as cores podem
   mudar onde os dois se encontram. Se nenhuma cena CBERS-4A utilizável cobre
-  a área de detalhe — fora da América do Sul, arquivo sem cena limpa o
+  a área de detalhe — fora da extensão que o arquivo declara, arquivo sem cena limpa o
   bastante, ou catálogo do INPE fora do ar — o build não falha: constrói o
   detalhe com Sentinel-2, avisa o motivo no resumo e grava a verdade na
   proveniência e na atribuição. `--imagery cbers` com `--style map` ou

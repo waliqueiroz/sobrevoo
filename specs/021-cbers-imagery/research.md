@@ -16,7 +16,7 @@ Itaquara/BA), e reconferidos na abertura desta etapa.
 - Licença declarada no STAC: Creative Commons Attribution 4.0 — atribuição
   ao INPE/CBERS-4A no mapa e na procedência. (Um espelho na NASA CMR diz
   CC0; vale a do INPE.)
-- Extensão da coleção: América do Sul (lon −74,9…−34,0, lat −34,6…6,0),
+- Extensão declarada da coleção: lon −74,9…−34,0, lat −34,6…6,0),
   de 2023-03 em diante. Fora disso, nada — é o que define o fallback por
   cobertura.
 - A cena inteira tem ~56.295×57.793 px e 5,44 GB; nunca é baixada. A
@@ -113,7 +113,7 @@ em vez de disfarçada.
 
 Quem pediu `--imagery cbers` pediu nitidez, não um build que falha depois
 de o relevo já ter sido construído e registrado. Sem cena utilizável —
-fora da América do Sul, arquivo esparso, nuvem estimada acima do limite,
+fora da extensão que o arquivo declara, arquivo esparso, nuvem estimada acima do limite,
 catálogo inacessível — entregar Sentinel-2 avisando no resumo e registrando
 a verdade é melhor que falhar, desde que nunca seja silencioso: aviso com o
 motivo, procedência com a nota do pedido, e o usuário pode repetir o build
@@ -129,7 +129,8 @@ chave nem conta para arquivos locais registrados, com o mapa composto
 localmente do dado bruto — a imagem CBERS-4A é exatamente isso, de um
 segundo catálogo aberto. Host novo declarado: `data.inpe.br`. Nenhum outro
 comando acessa a rede; nenhum tile pronto é baixado; nenhum dado de região
-vem embutido (a caixa da América do Sul no domínio é a extensão declarada
-do arquivo do INPE, usada só para não consultar o catálogo à toa — o
-comportamento continua o mesmo para qualquer trajeto, com fallback
-declarado onde o arquivo não cobre).
+vem embutido: nenhuma caixa de coordenadas fixa decide cobertura — o
+catálogo é consultado para qualquer trajeto e, fora da extensão que o
+arquivo declara, responde sem cenas, caindo no mesmo fallback declarado
+de arquivo esparso (a caixa que a primeira versão embutia só para
+economizar uma consulta saiu no review do PR, pelo Princípio IV).

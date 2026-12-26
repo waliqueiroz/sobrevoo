@@ -41,7 +41,7 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--imagery sentinel|cbers]
 
 ## Fallback declarado
 
-Sem cena CBERS utilizável — área fora da América do Sul, nenhuma cena
+Sem cena CBERS utilizável — área fora da extensão que o arquivo declara, nenhuma cena
 cobrindo, nuvem estimada acima de `--max-cloud` em todas, ou catálogo do
 INPE inacessível/ilegível — o detalhe é construído com Sentinel-2:
 
@@ -70,14 +70,15 @@ Elevation registered as "itaquara-elevation" (..., covering ...)
 Warning: the detail map uses CBERS-4A imagery (2026-11-08) and the surroundings Sentinel-2 imagery (2026-08-22); colors may differ where they meet
 ```
 
-Exemplo de fallback (fora da América do Sul):
+Exemplo de fallback (área fora da extensão que o arquivo declara — o
+catálogo responde sem cenas):
 
 ```console
 Style: hybrid
 Imagery: cbers
 Scene: S2A_... (2026-..., 3.2% cloud)
 ...
-Warning: no usable CBERS-4A scene for the detail area (outside the archive's South America coverage); the detail map uses Sentinel-2 imagery instead
+Warning: no usable CBERS-4A scene for the detail area (no CBERS-4A scene covers the detail area within the cloud limit (the published archive is sparse)); the detail map uses Sentinel-2 imagery instead
 ```
 
 Cena CBERS com mais de um ano acrescenta aviso de idade. Sem

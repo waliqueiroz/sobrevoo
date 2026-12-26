@@ -42,6 +42,6 @@
   imagem vem e o que o usuário pede —, não detalhe de implementação; o
   parser, a estimativa e a correção ficam no research.md/data-model.md.
 - Limitações assumidas e documentadas na spec, não lacunas: cobertura só
-  da América do Sul, arquivo de cenas esparso, nuvem estimada (não medida),
+  dentro da extensão que o arquivo declara, arquivo de cenas esparso, nuvem estimada (não medida),
   artefatos de fusão que permanecem, costura de cor entre detalhe CBERS e
   entorno Sentinel-2.

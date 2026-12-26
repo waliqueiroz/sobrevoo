@@ -6,7 +6,7 @@
 
 **Status**: Implementada nesta branch; decisão e desenho validados com o usuário sobre prévia e vídeo completo de teste em 2026-12-25
 
-**Entrada**: Descrição do usuário: "Vigésima primeira etapa do Sobrevoo. O `geodata build` (etapa 018) constrói o mapa base com imagem Sentinel-2 (10 m/px), que de perto é suave. O CBERS-4A do INPE publica, como dado aberto, imagem fusionada de 2 m/px da América do Sul — cinco vezes a resolução — e um teste com o trajeto real de Itaquara/BA (prévia de quadros e vídeo completo em 540×960, 2026-12-25) mostrou o ganho de textura perto do trajeto, ao custo de cor crua lavada que exige correção, artefatos de fusão e um arquivo de cenas esparso sem metadado de nuvem. O usuário decidiu: 'Acho legal ter essa segunda opção na configuração da ferramenta. O sentinel segue como padrão.' Esta etapa acrescenta ao `geodata build` a opção explícita `--imagery sentinel|cbers`, com `sentinel` como padrão: sem a opção, comportamento e saída são os de hoje. Com `--imagery cbers`, o mapa de detalhe é construído da imagem CBERS-4A/WPM fusionada do INPE, com correção de cor embutida, e o mapa de entorno continua Sentinel-2. Quando não há cena CBERS utilizável — fora da América do Sul, arquivo esparso, nuvem estimada acima do limite ou catálogo inacessível — a construção não falha nem finge: ela cai para o Sentinel-2 com aviso bem visível no resumo e procedência verdadeira no registro. Nenhuma redução de qualidade é aceitável em troca da funcionalidade, e tamanho de arquivo não é problema. A rede continua sendo só a do comando de preparação explicitamente invocado (emenda 1.4.0 da constituição); nenhum outro comando acessa a rede, nenhuma chave ou conta é exigida, e nenhum tile pronto de provedor nenhum é baixado — a imagem é dado bruto aberto composto localmente, como a do Sentinel-2."
+**Entrada**: Descrição do usuário: "Vigésima primeira etapa do Sobrevoo. O `geodata build` (etapa 018) constrói o mapa base com imagem Sentinel-2 (10 m/px), que de perto é suave. O CBERS-4A do INPE publica, como dado aberto, imagem fusionada de 2 m/px da extensão que o arquivo declara — cinco vezes a resolução — e um teste com o trajeto real de Itaquara/BA (prévia de quadros e vídeo completo em 540×960, 2026-12-25) mostrou o ganho de textura perto do trajeto, ao custo de cor crua lavada que exige correção, artefatos de fusão e um arquivo de cenas esparso sem metadado de nuvem. O usuário decidiu: 'Acho legal ter essa segunda opção na configuração da ferramenta. O sentinel segue como padrão.' Esta etapa acrescenta ao `geodata build` a opção explícita `--imagery sentinel|cbers`, com `sentinel` como padrão: sem a opção, comportamento e saída são os de hoje. Com `--imagery cbers`, o mapa de detalhe é construído da imagem CBERS-4A/WPM fusionada do INPE, com correção de cor embutida, e o mapa de entorno continua Sentinel-2. Quando não há cena CBERS utilizável — fora da extensão que o arquivo declara, arquivo esparso, nuvem estimada acima do limite ou catálogo inacessível — a construção não falha nem finge: ela cai para o Sentinel-2 com aviso bem visível no resumo e procedência verdadeira no registro. Nenhuma redução de qualidade é aceitável em troca da funcionalidade, e tamanho de arquivo não é problema. A rede continua sendo só a do comando de preparação explicitamente invocado (emenda 1.4.0 da constituição); nenhum outro comando acessa a rede, nenhuma chave ou conta é exigida, e nenhum tile pronto de provedor nenhum é baixado — a imagem é dado bruto aberto composto localmente, como a do Sentinel-2."
 
 ## Clarifications
 
@@ -37,7 +37,7 @@
   sua fonte verdadeira.
 - Q: E quando não há cena CBERS utilizável? → A: **Fallback declarado para
   o Sentinel-2**, nunca silencioso e nunca falha por isso. Vale para: área
-  fora da América do Sul (a cobertura do arquivo), nenhuma cena cobrindo a
+  fora da extensão que o arquivo declara (a cobertura do arquivo), nenhuma cena cobrindo a
   área de detalhe, todas as candidatas com nuvem estimada acima de
   `--max-cloud`, e catálogo do INPE inacessível ou ilegível. O resumo traz
   um aviso nomeando o motivo e dizendo que o detalhe foi construído com
@@ -110,7 +110,7 @@ INPE no registro e nos metadados, entorno Sentinel-2.
 
 **Cenários de Aceitação**:
 
-1. **Dado** um trajeto na América do Sul com cena CBERS limpa cobrindo a
+1. **Dado** um trajeto dentro da extensão do arquivo com cena CBERS limpa cobrindo a
    área de detalhe, **quando** o usuário constrói com `--imagery cbers`,
    **então** o mapa de detalhe usa a imagem CBERS-4A corrigida, o resumo
    nomeia a cena, a data e a nuvem estimada, e o registro guarda a
@@ -125,7 +125,7 @@ INPE no registro e nos metadados, entorno Sentinel-2.
 ### História de Usuário 2 - Nunca ficar sem mapa nem ser enganado (Prioridade: P1)
 
 Como usuário que pediu CBERS, quero que, se não houver cena utilizável —
-fora da América do Sul, arquivo esparso, nuvem acima do limite, catálogo
+fora da extensão que o arquivo declara, arquivo esparso, nuvem acima do limite, catálogo
 fora do ar —, a construção ainda entregue o mapa com Sentinel-2, dizendo
 claramente no resumo que caiu para o Sentinel e por quê, e registrando a
 procedência verdadeira, para eu decidir se repito o build depois.
@@ -135,12 +135,12 @@ fallback declarado, a opção nova falharia justamente nos casos comuns e
 empurraria o usuário de volta ao padrão sem aprender nada.
 
 **Teste Independente**: construir com `--imagery cbers` um trajeto fora da
-América do Sul e conferir o aviso de fallback, a procedência Sentinel-2 com
+extensão que o arquivo declara e conferir o aviso de fallback, a procedência Sentinel-2 com
 a nota do pedido, e o mapa construído normalmente.
 
 **Cenários de Aceitação**:
 
-1. **Dado** um trajeto fora da América do Sul, **quando** constrói com
+1. **Dado** um trajeto fora da extensão que o arquivo declara, **quando** constrói com
    `--imagery cbers`, **então** o detalhe é Sentinel-2, o resumo avisa o
    fallback e o motivo, e a procedência diz Sentinel-2 com a nota de que
    CBERS foi pedido.
@@ -182,11 +182,14 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
 - Área de detalhe cruzando a borda de uma cena CBERS: o mosaico guloso de
   sempre combina cenas vizinhas, a de menor nuvem estimada pintando por
   cima; se nem o mosaico cobre, fallback declarado.
-- Área parcialmente fora da América do Sul: a busca acontece mesmo assim; a
+- Área parcialmente fora da extensão que o arquivo declara: a busca acontece mesmo assim; a
   cobertura decide — cena que cobre, usa; que não cobre, fallback.
 - Miniatura de uma candidata ilegível ou inacessível: a candidata é
-  descartada (sem estimativa não há como respeitar `--max-cloud`); se
-  nenhuma sobra, fallback declarado.
+  descartada (sem estimativa não há como respeitar `--max-cloud`), com
+  timeout próprio por miniatura e parada após três falhas seguidas; se
+  nenhuma candidata deu estimativa, o motivo do fallback é o catálogo
+  inacessível — nunca "nenhuma cena dentro do limite de nuvem" quando
+  nenhuma nuvem foi estimada.
 - Servidor do INPE lento nos range requests da janela: timeout e retry do
   GDAL mais folgados para a fonte CBERS, progresso honesto por estágio
   nomeando a cena sendo lida; a cena inteira (5,44 GB) nunca é baixada —
@@ -207,7 +210,9 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
   desconhecidos.
 - **FR-002**: Sem `--imagery cbers`, o comportamento, as saídas e os
   arquivos construídos MUST ser os de hoje: Sentinel-2 no detalhe e no
-  entorno, mesmas recusas, mesmos códigos de saída.
+  entorno, mesmas recusas, mesmos códigos de saída — inclusive a escolha
+  de cena em empate de nuvem medida, que continua pela ordem de ID; o
+  desempate pela cena mais recente vale só para nuvem estimada.
 - **FR-003**: `--imagery cbers` com `--style map` ou com alvo que não
   constrói mapa base (`--only elevation`) MUST ser recusado como pedido
   inválido, antes de qualquer download, com mensagem que explica o porquê.
@@ -220,13 +225,18 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
   `--imagery cbers`, e o resumo MUST avisar que detalhe e entorno são de
   fontes distintas e que a cor pode mudar na borda do detalhe.
 - **FR-006**: Quando não houver cena CBERS utilizável para a área de
-  detalhe — fora da cobertura do arquivo (América do Sul), nenhuma cena
+  detalhe — fora da cobertura do arquivo (a extensão que o arquivo declara), nenhuma cena
   cobrindo, nuvem estimada acima de `--max-cloud` em todas, ou catálogo
   inacessível/ilegível —, a construção MUST cair para o Sentinel-2 no
   detalhe, com aviso no resumo nomeando o motivo e procedência registrada
   verdadeira (Sentinel-2, com a nota de que CBERS foi pedido). Interrupção
   do usuário MUST nunca virar fallback. Se nem o Sentinel-2 cobrir, a
-  recusa MUST ser a existente (`ErrNoSceneFound`, código 62).
+  recusa MUST ser a existente (`ErrNoSceneFound`, código 62). O fallback
+  cobre a busca, não a leitura da janela da cena escolhida: se ela
+  falhar, o build falha com o erro de download de sempre, nomeando que
+  `--imagery sentinel` constrói a mesma área de detalhe — tratar a falha
+  de leitura como mais um motivo de fallback fica para uma próxima
+  etapa.
 - **FR-007**: A seleção de cena CBERS MUST não depender de metadado de
   nuvem do catálogo (inexistente): a nuvem de cada candidata é estimada da
   miniatura publicada pelo catálogo, sobre a janela da área de detalhe;
@@ -269,7 +279,7 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
 - **FR-016**: Nenhum código de saída novo: combinações inválidas usam o 59
   existente, falta de cena o 62, download o 61, interrupção o 64, como hoje.
 - **FR-017**: README e CLAUDE.md MUST documentar a opção, o padrão
-  Sentinel-2, a cobertura só da América do Sul, o arquivo esparso, a nuvem
+  Sentinel-2, a cobertura limitada à extensão que o arquivo declara, o arquivo esparso, a nuvem
   estimada, a correção de cor, os artefatos de fusão, o fallback declarado
   e o entorno Sentinel-2.
 
@@ -295,7 +305,7 @@ entorno, aviso de fontes distintas, procedências verdadeiras.
 - **SC-002**: O mesmo trajeto sem `--imagery` constrói com Sentinel-2 como
   hoje, e a suíte inteira (`go test ./...`, vet, gofmt, race nos pacotes
   tocados) passa sem regressão.
-- **SC-003**: Um trajeto fora da América do Sul com `--imagery cbers`
+- **SC-003**: Um trajeto fora da extensão que o arquivo declara com `--imagery cbers`
   constrói o mapa com Sentinel-2, com aviso de fallback e procedência
   verdadeira; `--style map --imagery cbers` é recusado antes de baixar.
 - **SC-004**: Resumo e `geodata list` permitem dizer, sem adivinhar, fonte,
