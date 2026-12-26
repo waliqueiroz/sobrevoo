@@ -83,6 +83,15 @@ type Processor struct {
 	// themselves; client is what asks whether a DEM tile exists.
 	demBase string
 	client  *http.Client
+
+	// httpTimeoutSeconds, httpMaxRetry and httpRetryDelaySeconds are how
+	// patiently GDAL reads remote files; zero means the defaults run
+	// applies. WarpImagery raises them on its copy when the scenes are
+	// CBERS-4A: the INPE server is slow on range requests, and a window of
+	// one scene took minutes in the test that motivated stage 21.
+	httpTimeoutSeconds    int
+	httpMaxRetry          int
+	httpRetryDelaySeconds int
 }
 
 // NewProcessor creates a Processor that runs the GDAL programs found on the
@@ -172,6 +181,13 @@ func (p Processor) WarpImagery(ctx context.Context, scenes []domain.SatelliteSce
 		"-r", "bilinear",
 		"-srcnodata", "0",
 		"-of", "PNG",
+	}
+	for _, scene := range scenes {
+		if scene.Imagery == domain.ImageryCBERS {
+			p.httpTimeoutSeconds = 300
+			p.httpMaxRetry = 5
+			p.httpRetryDelaySeconds = 5
+		}
 	}
 	for i := len(scenes) - 1; i >= 0; i-- {
 		if scenes[i].ImageURL == "" {
@@ -460,6 +476,17 @@ func (p Processor) run(ctx context.Context, binary string, arguments ...string) 
 		}
 	}
 
+	timeout, maxRetry, retryDelay := p.httpTimeoutSeconds, p.httpMaxRetry, p.httpRetryDelaySeconds
+	if timeout == 0 {
+		timeout = 60
+	}
+	if maxRetry == 0 {
+		maxRetry = 3
+	}
+	if retryDelay == 0 {
+		retryDelay = 2
+	}
+
 	command := exec.CommandContext(ctx, binary, arguments...)
 	command.Env = append(os.Environ(),
 		"GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR",
@@ -468,9 +495,9 @@ func (p Processor) run(ctx context.Context, binary string, arguments ...string) 
 		"VSI_CACHE=TRUE",
 		"VSI_CACHE_SIZE=268435456",
 		"GDAL_CACHEMAX=512",
-		"GDAL_HTTP_MAX_RETRY=3",
-		"GDAL_HTTP_RETRY_DELAY=2",
-		"GDAL_HTTP_TIMEOUT=60",
+		"GDAL_HTTP_MAX_RETRY="+strconv.Itoa(maxRetry),
+		"GDAL_HTTP_RETRY_DELAY="+strconv.Itoa(retryDelay),
+		"GDAL_HTTP_TIMEOUT="+strconv.Itoa(timeout),
 	)
 	if p.cacheDirectory != "" {
 		command.Env = append(command.Env, "CPL_TMPDIR="+p.cacheDirectory)
