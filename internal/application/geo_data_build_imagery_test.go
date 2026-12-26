@@ -15,7 +15,7 @@ import (
 	"github.com/waliqueiroz/sobrevoo/internal/domain/builddomain"
 )
 
-// The CBERS-4A scenarios of stage 21: a track in South America, where the
+// The CBERS-4A scenarios of stage 21: a track where the
 // INPE archive has scenes, and the declared fallback to Sentinel-2 when it
 // has none usable.
 
@@ -197,9 +197,9 @@ func Test_geoDataService_Build_Imagery(t *testing.T) {
 		assert.Equal(t, []domain.SatelliteScene{scene}, summary.Scenes)
 	})
 
-	t.Run("should fall back without asking the catalog when the area is outside South America", func(t *testing.T) {
-		// given the scenarios' usual track, in Europe: the CBERS catalog
-		// has no expectation, so asking it would fail the test
+	t.Run("should ask the catalog and fall back when no scene covers an area outside the archive extent", func(t *testing.T) {
+		// given the scenarios' usual track, in Europe: no region box is
+		// embedded, so the catalog is asked and answers with no scene
 		m := newBuildMocks(t)
 		area := buildExpandedArea(t)
 		scene := coveringScene(3)
@@ -208,6 +208,7 @@ func Test_geoDataService_Build_Imagery(t *testing.T) {
 		m.expectClean()
 		m.expectEmptyRegistry()
 		m.expectDataDirectory()
+		m.cbersCatalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).Return(nil, nil)
 		m.catalog.EXPECT().FindScenes(gomock.Any(), area, 20.0).
 			Return([]domain.SatelliteScene{scene}, nil)
 		var composed domain.ComposeRequest
@@ -219,8 +220,37 @@ func Test_geoDataService_Build_Imagery(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		require.NotEmpty(t, summary.Warnings)
-		assert.Contains(t, summary.Warnings[0], "outside the South America coverage")
+		assert.Contains(t, summary.Warnings[0], "no CBERS-4A scene covers the detail area")
 		assert.Contains(t, summary.Warnings[0], "Sentinel-2")
+	})
+
+	t.Run("should name --imagery sentinel when reading the chosen CBERS scene fails", func(t *testing.T) {
+		// given a usable CBERS scene whose window the raster processor
+		// cannot read from the INPE server: the fallback covers the
+		// search, not the read, so the build fails — saying how the
+		// same area is built from Sentinel-2
+		m := newBuildMocks(t)
+		detail := southAmericaDetail(t)
+		scene := cbersScene()
+
+		m.expectProbe()
+		m.expectSouthAmericaTrack()
+		m.expectEmptyRegistry()
+		m.expectDataDirectory()
+		m.cbersCatalog.EXPECT().FindScenes(gomock.Any(), detail, 20.0).
+			Return([]domain.SatelliteScene{scene}, nil)
+		m.vector.EXPECT().Features(gomock.Any(), detail, gomock.Any()).Return(buildRoads(25), nil)
+		m.expectTemporary()
+		m.raster.EXPECT().WarpImagery(gomock.Any(), []domain.SatelliteScene{scene}, detail, buildBaseImagePath).
+			Return(fmt.Errorf("%w: reading the scene window", domain.ErrGeoDataDownloadFailed))
+
+		// when
+		_, err := m.service.Build(context.Background(), strings.NewReader("<gpx/>"), cbersRequest(t), nil)
+
+		// then
+		require.Error(t, err)
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.Contains(t, err.Error(), "--imagery sentinel builds the same detail area from Sentinel-2")
 	})
 
 	t.Run("should never fall back on an interruption", func(t *testing.T) {

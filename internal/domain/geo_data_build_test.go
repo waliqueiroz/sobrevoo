@@ -1163,32 +1163,6 @@ func Test_GeoDataBuildRequest_CBERSAttributionAndOrigin(t *testing.T) {
 	})
 }
 
-func Test_CBersArchiveCovers(t *testing.T) {
-	t.Run("should cover an area in South America", func(t *testing.T) {
-		// given
-		itaquara := domain.BoundingBox{MinLatitude: -13.54, MaxLatitude: -13.39, MinLongitude: -40.0, MaxLongitude: -39.85}
-
-		// when / then
-		assert.True(t, domain.CBERSArchiveCovers(itaquara))
-	})
-
-	t.Run("should not cover an area in Europe", func(t *testing.T) {
-		// given
-		lisbon := domain.BoundingBox{MinLatitude: 38.6, MaxLatitude: 38.8, MinLongitude: -9.3, MaxLongitude: -9.0}
-
-		// when / then
-		assert.False(t, domain.CBERSArchiveCovers(lisbon))
-	})
-
-	t.Run("should ask about an area partly inside the coverage", func(t *testing.T) {
-		// given
-		edge := domain.BoundingBox{MinLatitude: 5, MaxLatitude: 8, MinLongitude: -60, MaxLongitude: -58}
-
-		// when / then
-		assert.True(t, domain.CBERSArchiveCovers(edge))
-	})
-}
-
 func Test_ImageryWarnings(t *testing.T) {
 	now := time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC)
 	cbersScene := func(date time.Time) []domain.SatelliteScene {
@@ -1227,10 +1201,10 @@ func Test_ImageryWarnings(t *testing.T) {
 
 	t.Run("should name the fallback and its reason", func(t *testing.T) {
 		// given / when
-		warning := domain.ImageryFallbackWarning(domain.ImageryFallbackOutsideCoverage)
+		warning := domain.ImageryFallbackWarning(domain.ImageryFallbackNoScene)
 
 		// then
-		assert.Contains(t, warning, "South America")
+		assert.Contains(t, warning, "no CBERS-4A scene covers")
 		assert.Contains(t, warning, "Sentinel-2")
 	})
 }
@@ -1240,8 +1214,10 @@ func Test_SelectScenes_EqualCloudPrefersRecent(t *testing.T) {
 		// given
 		older := scene("older", 0, buildArea)
 		older.Date = time.Date(2023, time.April, 16, 0, 0, 0, 0, time.UTC)
+		older.CloudCoverEstimated = true
 		newer := scene("newer", 0, buildArea)
 		newer.Date = time.Date(2026, time.November, 8, 0, 0, 0, 0, time.UTC)
+		newer.CloudCoverEstimated = true
 
 		// when
 		selected := domain.SelectScenes([]domain.SatelliteScene{older, newer}, buildArea)
@@ -1249,5 +1225,22 @@ func Test_SelectScenes_EqualCloudPrefersRecent(t *testing.T) {
 		// then
 		require.Len(t, selected, 1)
 		assert.Equal(t, "newer", selected[0].ID)
+	})
+
+	t.Run("should keep the ID order when measured cloud ties, as Sentinel-2 always chose", func(t *testing.T) {
+		// given two Sentinel-2 scenes of one tile with the same measured
+		// cloud: the smaller ID is the older scene, and it won before
+		// stage 21 — a build without --imagery must keep choosing it
+		older := scene("S2A_20260822", 0, buildArea)
+		older.Date = time.Date(2026, time.August, 22, 0, 0, 0, 0, time.UTC)
+		newer := scene("S2A_20261130", 0, buildArea)
+		newer.Date = time.Date(2026, time.November, 30, 0, 0, 0, 0, time.UTC)
+
+		// when
+		selected := domain.SelectScenes([]domain.SatelliteScene{newer, older}, buildArea)
+
+		// then
+		require.Len(t, selected, 1)
+		assert.Equal(t, "S2A_20260822", selected[0].ID)
 	})
 }

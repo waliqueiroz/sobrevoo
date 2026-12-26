@@ -195,6 +195,88 @@ func Test_Catalog_FindScenes(t *testing.T) {
 		assert.Equal(t, "usable", scenes[0].ID)
 	})
 
+	t.Run("should fail as a download when no thumbnail gives an estimate", func(t *testing.T) {
+		// given candidates whose thumbnails all answer 500: no cloud was
+		// estimated, so the search must not report "no scene within the
+		// cloud limit" — the catalog is the unavailable part
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			fmt.Fprintf(w, `{"features": [%s, %s], "links": []}`,
+				featureJSON("recent", "2026-11-08T13:00:00Z", server.URL+"/thumbnail.png"),
+				featureJSON("older", "2026-10-08T13:00:00Z", server.URL+"/thumbnail.png"))
+		}))
+		defer server.Close()
+		catalog := Catalog{endpoint: server.URL, client: server.Client(), retryDelay: time.Millisecond}
+
+		// when
+		_, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+	})
+
+	t.Run("should stop estimating after three thumbnail failures in a row", func(t *testing.T) {
+		// given five candidates whose thumbnails all fail: only three
+		// are asked, so a dead thumbnail host cannot hold the build
+		// candidate after candidate
+		asks := 0
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				asks++
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			features := ""
+			for i := range 5 {
+				if i > 0 {
+					features += ", "
+				}
+				features += featureJSON(fmt.Sprintf("scene-%d", i), "2026-11-08T13:00:00Z", server.URL+"/thumbnail.png")
+			}
+			fmt.Fprintf(w, `{"features": [%s], "links": []}`, features)
+		}))
+		defer server.Close()
+		catalog := Catalog{endpoint: server.URL, client: server.Client(), retryDelay: time.Millisecond}
+
+		// when
+		_, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.Equal(t, 3, asks)
+	})
+
+	t.Run("should bound a hanging thumbnail by its own timeout", func(t *testing.T) {
+		// given a thumbnail that never answers
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				<-r.Context().Done()
+				return
+			}
+			fmt.Fprintf(w, `{"features": [%s], "links": []}`,
+				featureJSON("hanging", "2026-11-08T13:00:00Z", server.URL+"/thumbnail.png"))
+		}))
+		defer server.Close()
+		catalog := Catalog{
+			endpoint: server.URL, client: server.Client(),
+			retryDelay: time.Millisecond, thumbnailTimeout: 50 * time.Millisecond,
+		}
+
+		// when
+		started := time.Now()
+		_, err := catalog.FindScenes(context.Background(), testArea, 20)
+
+		// then
+		assert.ErrorIs(t, err, domain.ErrGeoDataDownloadFailed)
+		assert.Less(t, time.Since(started), 5*time.Second)
+	})
+
 	t.Run("should ask once more when the catalog is busy", func(t *testing.T) {
 		// given
 		asks := 0

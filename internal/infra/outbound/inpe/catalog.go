@@ -1,7 +1,7 @@
 // Package inpe implements domain.SceneCatalog with the STAC catalog of
 // INPE (Brazil's National Institute for Space Research), which indexes the
-// open CBERS-4A/WPM fused scenes — 2 m true-colour imagery of South
-// America, CC BY 4.0 — a build downloads when the user asks for
+// open CBERS-4A/WPM fused scenes — 2 m true-colour imagery of the
+// extent the archive declares, CC BY 4.0 — a build downloads when the user asks for
 // --imagery cbers. It is only ever called by "geodata build", the one
 // command that reaches the network.
 //
@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/png"
@@ -55,6 +56,21 @@ const (
 // a thumbnail is refused by it.
 const maxThumbnailBytes = 16 << 20
 
+// thumbnailTimeout bounds one thumbnail download, well under the catalog
+// client's timeout: a thumbnail is some hundreds of kilobytes, and a
+// thumbnail host that hangs must not hold the build for the search's
+// whole patience, candidate after candidate. maxThumbnailFailuresInARow
+// is how many thumbnail failures in a row end the estimating: with no
+// estimate yet, the catalog is treated as unavailable (the declared
+// fallback's reason is then the true one, not "no scene within the cloud
+// limit" when no cloud was estimated); with estimates already made, the
+// scenes estimated so far — the most recent candidates — are what the
+// search returns.
+const (
+	thumbnailTimeout           = 20 * time.Second
+	maxThumbnailFailuresInARow = 3
+)
+
 // Catalog finds CBERS-4A scenes in the INPE catalog. The zero value is not
 // usable; build one with NewCatalog.
 type Catalog struct {
@@ -64,6 +80,10 @@ type Catalog struct {
 	// retryDelay is how long to wait before the one retry of a busy
 	// catalog (429 or a 5xx answer), a field so tests do not wait.
 	retryDelay time.Duration
+
+	// thumbnailTimeout bounds one thumbnail download; zero means the
+	// package default. A field so tests do not wait.
+	thumbnailTimeout time.Duration
 }
 
 // NewCatalog creates a Catalog talking to the INPE STAC catalog. The
@@ -72,9 +92,10 @@ type Catalog struct {
 // for no reason.
 func NewCatalog() Catalog {
 	return Catalog{
-		endpoint:   defaultEndpoint,
-		client:     &http.Client{Timeout: 90 * time.Second},
-		retryDelay: 5 * time.Second,
+		endpoint:         defaultEndpoint,
+		client:           &http.Client{Timeout: 90 * time.Second},
+		retryDelay:       5 * time.Second,
+		thumbnailTimeout: thumbnailTimeout,
 	}
 }
 
@@ -149,16 +170,43 @@ func (c Catalog) FindScenes(ctx context.Context, area domain.BoundingBox, maxClo
 	}
 
 	var scenes []domain.SatelliteScene
+	estimated, failuresInARow := 0, 0
+	var lastFailure error
 	for _, candidate := range candidates {
 		cloud, ok, err := c.estimateCloud(ctx, candidate, area)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, domain.ErrGeoDataBuildInterrupted) || ctx.Err() != nil {
+				return nil, err
+			}
+			// One bad thumbnail says nothing about the other scenes, so
+			// it only leaves its candidate out — but failures are
+			// counted, never silent: three in a row end the estimating,
+			// and if none gave an estimate the search fails as a
+			// download, so the fallback names the catalog, not a cloud
+			// limit no estimate was ever compared to.
+			failuresInARow++
+			lastFailure = err
+			if failuresInARow >= maxThumbnailFailuresInARow {
+				if estimated == 0 {
+					return nil, lastFailure
+				}
+				break
+			}
+			continue
 		}
-		if !ok || cloud > maxCloudPercent {
+		if !ok {
+			continue
+		}
+		failuresInARow = 0
+		estimated++
+		if cloud > maxCloudPercent {
 			continue
 		}
 		candidate.scene.CloudCoverPercent = cloud
 		scenes = append(scenes, candidate.scene)
+	}
+	if len(candidates) > 0 && estimated == 0 && lastFailure != nil {
+		return nil, lastFailure
 	}
 	return scenes, nil
 }
@@ -223,25 +271,37 @@ const (
 	noDataMaximum        = 10
 )
 
-// estimateCloud downloads the thumbnail of candidate and estimates the
-// cloud over area from the window of it the area falls in. A thumbnail
-// that cannot be downloaded or decoded leaves the candidate out (ok is
-// false) instead of failing the search: one bad thumbnail says nothing
-// about the other scenes. A stopped context is the one error.
+// estimateCloud downloads the thumbnail of candidate — under its own,
+// shorter timeout — and estimates the cloud over area from the window of
+// it the area falls in. A thumbnail that cannot be downloaded or decoded
+// is an ErrGeoDataDownloadFailed the caller counts; ok is false, with no
+// error, only when the thumbnail was read but its window over area holds
+// no data pixel to estimate from. A stopped context is interrupted,
+// never a download failure.
 func (c Catalog) estimateCloud(ctx context.Context, candidate candidate, area domain.BoundingBox) (float64, bool, error) {
-	answer, status, err := c.ask(ctx, http.MethodGet, candidate.thumbnail, nil)
+	timeout := c.thumbnailTimeout
+	if timeout <= 0 {
+		timeout = thumbnailTimeout
+	}
+	thumbnailCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	answer, status, err := c.ask(thumbnailCtx, http.MethodGet, candidate.thumbnail, nil)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, false, err
+			return 0, false, interrupted(ctx.Err())
 		}
-		return 0, false, nil
+		return 0, false, downloadFailed(
+			fmt.Sprintf("downloading the thumbnail of CBERS-4A scene %s", candidate.scene.ID), err)
 	}
 	if status != http.StatusOK {
-		return 0, false, nil
+		return 0, false, downloadFailed(
+			fmt.Sprintf("downloading the thumbnail of CBERS-4A scene %s", candidate.scene.ID),
+			fmt.Errorf("the catalog answered %d %s", status, http.StatusText(status)))
 	}
 	thumbnail, _, err := image.Decode(bytes.NewReader(answer))
 	if err != nil {
-		return 0, false, nil
+		return 0, false, downloadFailed(
+			fmt.Sprintf("reading the thumbnail of CBERS-4A scene %s", candidate.scene.ID), err)
 	}
 	cloud, ok := cloudEstimate(thumbnail, candidate.scene.Footprint, area)
 	return cloud, ok, nil

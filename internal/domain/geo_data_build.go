@@ -590,10 +590,12 @@ func SelectScenes(scenes []SatelliteScene, area BoundingBox) []SatelliteScene {
 		if ordered[i].CloudCoverPercent != ordered[j].CloudCoverPercent {
 			return ordered[i].CloudCoverPercent < ordered[j].CloudCoverPercent
 		}
-		// Equal cloud — common with the estimated cloud of CBERS-4A
-		// scenes, where several scenes estimate at zero — prefers the
-		// most recent scene.
-		if !ordered[i].Date.Equal(ordered[j].Date) {
+		// Equal estimated cloud — common with CBERS-4A scenes, where
+		// several scenes estimate at zero — prefers the most recent
+		// scene. Measured cloud keeps the order it always had, by ID,
+		// so a Sentinel-2 build chooses the scene it always chose.
+		if ordered[i].CloudCoverEstimated && ordered[j].CloudCoverEstimated &&
+			!ordered[i].Date.Equal(ordered[j].Date) {
 			return ordered[i].Date.After(ordered[j].Date)
 		}
 		return ordered[i].ID < ordered[j].ID
@@ -1163,38 +1165,11 @@ func SceneWarnings(scenes []SatelliteScene) []string {
 	return warnings
 }
 
-// cbersArchiveCoverage is the extent the INPE CBERS-4A fused archive
-// declares for itself: South America. It is only used to not ask the
-// catalog where it cannot answer — a detail area outside it falls back to
-// Sentinel-2 with the reason named — never to embed data of a region or to
-// change behaviour anywhere else (021-cbers-imagery, research item 8).
-var cbersArchiveCoverage = BoundingBox{
-	MinLatitude:  -34.6,
-	MaxLatitude:  6.0,
-	MinLongitude: -74.9,
-	MaxLongitude: -34.0,
-}
-
-// CBERSArchiveCovers reports whether area reaches into the coverage the
-// CBERS-4A archive declares. A partially covered area is asked about
-// anyway: the scenes themselves decide, and one that does not cover the
-// detail area falls back like any other unusable scene.
-func CBERSArchiveCovers(area BoundingBox) bool {
-	return area.MinLatitude <= cbersArchiveCoverage.MaxLatitude &&
-		area.MaxLatitude >= cbersArchiveCoverage.MinLatitude &&
-		area.MinLongitude <= cbersArchiveCoverage.MaxLongitude &&
-		area.MaxLongitude >= cbersArchiveCoverage.MinLongitude
-}
-
 // ImageryFallbackReason is why a build that asked for CBERS-4A built its
 // detail map from Sentinel-2 instead, in the words the warning uses.
 type ImageryFallbackReason string
 
 const (
-	// ImageryFallbackOutsideCoverage is a detail area outside the South
-	// America coverage the CBERS-4A archive declares.
-	ImageryFallbackOutsideCoverage ImageryFallbackReason = "the detail area is outside the South America coverage of the CBERS-4A archive"
-
 	// ImageryFallbackNoScene is an archive with no scene covering the
 	// detail area within the cloud limit: the published fused archive is
 	// sparse, so this is a normal outcome, not an error.

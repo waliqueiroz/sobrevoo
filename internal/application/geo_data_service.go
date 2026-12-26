@@ -695,6 +695,16 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.
 	default:
 		report(domain.BuildStageWarpingSatelliteImagery, domain.SceneListing(built.scenes))
 		if err := b.RasterProcessor.WarpImagery(ctx, built.scenes, part.area, baseImage); err != nil {
+			if part.allowFallback && len(built.scenes) > 0 &&
+				built.scenes[0].Imagery == domain.ImageryCBERS &&
+				!errors.Is(err, domain.ErrGeoDataBuildInterrupted) && ctx.Err() == nil {
+				// The fallback covers the search, not reading the chosen
+				// scene's window from the INPE server (021, review): the
+				// build fails, but it says how the same area is built
+				// from the other source.
+				return built, fmt.Errorf(
+					"%w; reading the CBERS-4A scene failed, and --imagery sentinel builds the same detail area from Sentinel-2", err)
+			}
 			return built, err
 		}
 		report(domain.BuildStageComposingBaseMap, part.name)
@@ -724,9 +734,11 @@ func (s *geoDataService) buildBaseMap(ctx context.Context, progress func(domain.
 
 // findScenes is the scenes part is built from: the ones of the imagery it
 // asked for, chosen by domain.SelectScenes. When the detail map asked for
-// CBERS-4A and no usable scene covers it — the area is outside the South
-// America coverage of the archive, the sparse archive has no scene within
-// the cloud limit, or the INPE catalog cannot be reached or read — the
+// CBERS-4A and no usable scene covers it — the sparse archive has no
+// scene within the cloud limit (which is also what an area outside the
+// extent the archive declares gets: the catalog itself answers with no
+// scene; no region box is embedded here), or the INPE catalog cannot be
+// reached or read — the
 // scenes are Sentinel-2 instead and the warning declares it, with the
 // reason: the user asked for sharpness, and a finished build that says
 // what it used is worth more than a failed one, as long as nothing is
@@ -738,8 +750,6 @@ func (s *geoDataService) findScenes(ctx context.Context, request domain.GeoDataB
 	if part.imagery == domain.ImageryCBERS && part.allowFallback {
 		var reason domain.ImageryFallbackReason
 		switch {
-		case !domain.CBERSArchiveCovers(part.area):
-			reason = domain.ImageryFallbackOutsideCoverage
 		case b.CbersSceneCatalog == nil:
 			reason = domain.ImageryFallbackCatalogUnavailable
 		default:

@@ -78,7 +78,7 @@ func NewGeoDataBuildCommand(
 	cmd.Flags().StringVar(&styleFlag, "style", string(defaultStyle), "Style of the base map: hybrid (satellite imagery with streets and place names), satellite (imagery alone) or map (streets over a shaded relief)")
 	cmd.Flags().StringVar(&onlyFlag, "only", string(domain.BuildTargetBoth), "What to build: both, base-map or elevation")
 	cmd.Flags().StringVar(&labelsFlag, "labels", string(defaultLabels), "Place names on the base map: places or none")
-	cmd.Flags().StringVar(&imageryFlag, "imagery", string(defaultImagery), "Satellite imagery of the detail map: sentinel (Sentinel-2, 10 m) or cbers (CBERS-4A, 2 m, South America only, sparse archive; falls back to Sentinel-2 with a warning when no usable scene covers the area)")
+	cmd.Flags().StringVar(&imageryFlag, "imagery", string(defaultImagery), "Satellite imagery of the detail map: sentinel (Sentinel-2, 10 m) or cbers (CBERS-4A, 2 m, within the extent the INPE archive declares, sparse archive; falls back to Sentinel-2 with a warning when no usable scene covers the area)")
 	cmd.Flags().Float64Var(&marginFlag, "margin", defaultMarginKilometers, "Margin around the track's area to build for, in kilometers")
 	cmd.Flags().Float64Var(&maxCloudFlag, "max-cloud", defaultMaxCloudPercent, "Most cloud cover a satellite scene may have, in percent")
 	cmd.Flags().BoolVar(&forceFlag, "force", false, "Replace the registered sources and files of the same name, and build even where registered data already covers the area")
