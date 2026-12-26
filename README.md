@@ -723,6 +723,9 @@ sobrevoo geodata build <trajeto.gpx> --name <nome> [--style hybrid|satellite|map
   há imagem para a opção valer. O servidor do INPE é lento: a janela de uma
   cena leva minutos para baixar, e o mapa de detalhe CBERS-4A fica bem mais
   pesado que o Sentinel-2, porque as peças em PNG guardam a textura de 2 m.
+  A volta para a Sentinel-2 vale só para a busca: se a cena CBERS-4A já
+  escolhida não puder ser baixada, o build falha, e a mensagem de erro
+  lembra que `--imagery sentinel` constrói a mesma área de detalhe.
   `--max-cloud` é a
   maior cobertura de nuvem que a cena de satélite pode ter, em porcentagem
   (20 por padrão); a cena escolhida é sempre a de menor nuvem que cobre a
